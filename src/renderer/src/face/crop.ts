@@ -1,6 +1,6 @@
 import type { HeadPose } from '../signals/types'
 
-export const FACE_W = 32, FACE_H = 40
+export const FACE_W = 48, FACE_H = 60
 export type Look = 'skin' | 'stone' | 'paint'
 
 const OUTLINE = '#0e0b1a'
@@ -34,7 +34,7 @@ function medianCut(colours: RGB[]): SkinPalette {
     return { pixels, range, channel: ranges.indexOf(range) }
   }
   const boxes = [box(colours)]
-  while (boxes.length < 16) {
+  while (boxes.length < 12) {
     boxes.sort((a, b) => b.range - a.range)
     const widest = boxes[0]
     if (widest.range === 0) break
@@ -45,6 +45,48 @@ function medianCut(colours: RGB[]): SkinPalette {
   }
   return boxes.map(({ pixels }) => [0, 1, 2].map((channel) =>
     Math.round(pixels.reduce((sum, pixel) => sum + pixel[channel], 0) / pixels.length)) as RGB)
+}
+
+// Both filters write to a separate buffer so every sample comes from the original image.
+export function medianFilter(
+  source: Uint8ClampedArray, target: Uint8ClampedArray, w: number, h: number
+): void {
+  const samples = new Uint8Array(9)
+  target.set(source)
+  for (let y = 1; y < h - 1; y++) for (let x = 1; x < w - 1; x++) {
+    const i = (y * w + x) * 4
+    for (let channel = 0; channel < 3; channel++) {
+      let count = 0
+      for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+        const value = source[i + (dy * w + dx) * 4 + channel]
+        let j = count++
+        while (j > 0 && samples[j - 1] > value) {
+          samples[j] = samples[j - 1]
+          j--
+        }
+        samples[j] = value
+      }
+      target[i + channel] = samples[4]
+    }
+  }
+}
+
+export function unsharpMask(
+  source: Uint8ClampedArray, target: Uint8ClampedArray, w: number, h: number
+): void {
+  target.set(source)
+  const row = w * 4
+  for (let y = 1; y < h - 1; y++) for (let x = 1; x < w - 1; x++) {
+    const i = (y * w + x) * 4
+    for (let channel = 0; channel < 3; channel++) {
+      const p = i + channel
+      const corners = source[p - row - 4] + source[p - row + 4] + source[p + row - 4] + source[p + row + 4]
+      const sides = source[p - row] + source[p - 4] + source[p + 4] + source[p + row]
+      const centre = source[p]
+      const blurred = (corners + 2 * sides + 4 * centre) / 16
+      target[p] = centre + 1.2 * (centre - blurred)
+    }
+  }
 }
 
 export function recolour(
@@ -79,15 +121,16 @@ export function recolour(
   if (look === 'skin') {
     if (interior.length === 0) return skinPalette
     const mean = total / interior.length
-    const colours = interior.map((i): RGB => {
+    for (const i of interior) {
       const lum = luminance(rgba[i], rgba[i + 1], rgba[i + 2])
-      const tone = mean + (lum - mean) * 1.25
-      const boost = (channel: number): number => Math.max(0, Math.min(255, tone + (channel - lum) * 1.15))
-      return [boost(rgba[i]), boost(rgba[i + 1]), boost(rgba[i + 2])]
-    })
-    const palette = skinPalette ?? medianCut(colours.slice())
-    interior.forEach((i, index) => {
-      const [r, g, b] = colours[index]
+      const tone = mean + (lum - mean) * 1.3
+      for (let channel = 0; channel < 3; channel++) {
+        rgba[i + channel] = tone + (rgba[i + channel] - lum) * 1.1
+      }
+    }
+    const palette = skinPalette ?? medianCut(interior.map((i) => [rgba[i], rgba[i + 1], rgba[i + 2]]))
+    for (const i of interior) {
+      const r = rgba[i], g = rgba[i + 1], b = rgba[i + 2]
       let best = Infinity, nearest = palette[0]
       for (const colour of palette) {
         const distance = luminance((r - colour[0]) ** 2, (g - colour[1]) ** 2, (b - colour[2]) ** 2)
@@ -97,7 +140,7 @@ export function recolour(
         }
       }
       rgba.set(nearest, i)
-    })
+    }
     return palette
   }
 

@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest'
-import { cropBox, FACE_H, FACE_W, PALETTE, recolour } from './crop'
+import { cropBox, FACE_H, FACE_W, medianFilter, PALETTE, recolour, unsharpMask } from './crop'
 
 describe('cropBox', () => {
   it('centres the crop horizontally and includes extra space above the face', () => {
     const { sx, sy, sw, sh } = cropBox({ x: 0.5, y: 0.5, size: 0.3 }, 320, 240)
-    expect(sw / sh).toBeCloseTo(32 / 40)
+    expect(sw / sh).toBeCloseTo(48 / 60)
     expect(sw).toBeCloseTo(320 * 0.3 * 1.05)
     expect(sx + sw / 2).toBeCloseTo(160)
     expect(sy + sh * 0.55).toBeCloseTo(120)
@@ -25,6 +25,35 @@ describe('cropBox', () => {
     expect(right.sy + right.sh).toBeCloseTo(240)
     expect(left.sw).toBe(right.sw)
     expect(left.sh).toBe(right.sh)
+  })
+})
+
+describe('face cleanup', () => {
+  function patch(r: number, g: number, b: number): Uint8ClampedArray {
+    const data = new Uint8ClampedArray(3 * 3 * 4)
+    for (let i = 0; i < data.length; i += 4) data.set([r, g, b, 193], i)
+    return data
+  }
+
+  it('removes a bright or dark speck per channel and preserves alpha and the border', () => {
+    const input = patch(88, 100, 120)
+    input.set([255, 0, 120, 91], 16)
+    const output = new Uint8ClampedArray(input.length)
+    medianFilter(input, output, 3, 3)
+    const expected = patch(88, 100, 120)
+    expected[19] = 91
+    expect(output).toEqual(expected)
+    expect(input.slice(16, 20)).toEqual(new Uint8ClampedArray([255, 0, 120, 91]))
+  })
+
+  it('sharpens brightness differences and leaves flat channels and alpha alone', () => {
+    const input = patch(100, 100, 100)
+    input.set([140, 60, 100, 91], 16)
+    const output = new Uint8ClampedArray(input.length)
+    unsharpMask(input, output, 3, 3)
+    expect(output.slice(16, 20)).toEqual(new Uint8ClampedArray([176, 24, 100, 91]))
+    expect(output.slice(0, 16)).toEqual(input.slice(0, 16))
+    expect(output.slice(20)).toEqual(input.slice(20))
   })
 })
 
@@ -62,13 +91,13 @@ describe('recolour', () => {
     }
   })
 
-  it('posterizes skin to at most sixteen colours plus the outline', () => {
+  it('posterizes skin to at most twelve colours plus the outline', () => {
     const data = variedPixels()
     recolour(data, FACE_W, FACE_H, 'skin')
     const colours = opaqueColours(data)
     expect(colours.delete(outline)).toBe(true)
     expect(colours.size).toBeGreaterThan(1)
-    expect(colours.size).toBeLessThanOrEqual(16)
+    expect(colours.size).toBeLessThanOrEqual(12)
   })
 
   it('keeps orange-tan skin in the same hue family', () => {
@@ -99,7 +128,7 @@ describe('recolour', () => {
       const data = new Uint8ClampedArray(FACE_W * FACE_H * 4)
       for (let i = 0; i < data.length; i += 4) data.set([...rgb, 255], i)
       recolour(data, FACE_W, FACE_H, 'skin')
-      const centre = 4 * (FACE_W * 20 + 16)
+      const centre = 4 * (FACE_W * (FACE_H / 2) + FACE_W / 2)
       return data.slice(centre, centre + 3)
     }
     const light = skin([240, 201, 164]), dark = skin([92, 54, 36])

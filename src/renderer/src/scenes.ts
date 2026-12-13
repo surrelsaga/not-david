@@ -7,16 +7,17 @@ import {
 } from './game/rules'
 import { signals, usingCamera } from './signals'
 import { validationMessage } from './signals/messages'
-import { FACE_H, FACE_W, type Look } from './face/crop'
+import type { Look } from './face/crop'
 import { snapshotFace, updateFace } from './face/texture'
 import type { Bot, Controls } from './dev/autoplay'
 
 export const W = 480, H = 270
+export const SCALE = 3
 const MOVE = { speed: 90, jump: 270, climb: 110 }
 const PLINTH = 14
-const HEAD_W = FACE_W / 2, HEAD_H = FACE_H / 2
+const HEAD_W = 16, HEAD_H = 20
 const BODY_H = 16
-const MONITOR_W = FACE_W * 2 + 4, MONITOR_H = FACE_H * 2 + 4
+const MONITOR_W = 32, MONITOR_H = 40
 const level = levelFromTiled(mapJson)
 const C = {
   night0: 0x0e0b1a, night1: 0x1a1530, night2: 0x282247, night3: 0x3a3260, night5: 0x6b5fa0,
@@ -26,7 +27,7 @@ const C = {
   red1: 0x8a1c30, red2: 0xc0344a, moon1: 0x9ec0e8, beam: 0xfff4d6, guard0: 0x16233a, guard1: 0x2e4468,
   skin: 0xe0b090
 }
-const TEXT = { fontFamily: 'monospace', fontSize: '8px', color: '#f2ebde' }
+const TEXT = { fontFamily: 'monospace', fontSize: '8px', color: '#f2ebde', resolution: SCALE }
 
 function drawHead(g: Phaser.GameObjects.Graphics, x: number, y: number, face: Face, o: { look?: Look; s?: number } = {}): void {
   const s = o.s ?? 1
@@ -59,6 +60,7 @@ export class Heist extends Phaser.Scene {
   private dyn!: Phaser.GameObjects.Graphics
   private face!: Phaser.GameObjects.Image
   private beanie!: Phaser.GameObjects.Rectangle
+  private nameTag!: Phaser.GameObjects.Text
   private bangs: Phaser.GameObjects.Text[] = []
   private player!: Phaser.Physics.Arcade.Image
   private ladders!: Phaser.Tilemaps.TilemapLayer
@@ -101,6 +103,9 @@ export class Heist extends Phaser.Scene {
     updateFace(this.game, 'skin', this.time.now)
     this.face = this.add.image(0, 0, 'face').setDisplaySize(HEAD_W, HEAD_H)
     this.beanie = this.add.rectangle(0, 0, HEAD_W, 3, C.night0).setOrigin(0.5, 1)
+    this.nameTag = this.add.text(0, 0, this.registry.get('thief') ?? 'The Shadow', {
+      ...TEXT, stroke: '#0e0b1a', strokeThickness: 1
+    }).setOrigin(0.5, 1)
     this.bangs = level.guards.map((g) => this.add.text(g.x, g.y - 52, '!', { ...TEXT, fontSize: '16px', color: '#e8b84a' }).setOrigin(0.5))
 
     this.physics.world.setBounds(0, 0, map.widthInPixels, map.heightInPixels)
@@ -111,7 +116,7 @@ export class Heist extends Phaser.Scene {
     this.player = this.physics.add.image(start.x, start.y - 12, 'px').setDisplaySize(8, 24).setAlpha(0)
     this.player.setCollideWorldBounds(true)
     this.physics.add.collider(this.player, ground)
-    this.cameras.main.setBounds(0, 0, map.widthInPixels, map.heightInPixels).setBackgroundColor(C.night2)
+    this.cameras.main.setZoom(SCALE).setBounds(0, 0, map.widthInPixels, map.heightInPixels).setBackgroundColor(C.night2)
       .startFollow(this.player, true, 0.12, 0.12)
     this.keys = this.input.keyboard!.addKeys('LEFT,RIGHT,UP,DOWN,A,D,W,S,SPACE,R') as never
     this.keys = Object.fromEntries(Object.entries(this.keys).map(([k, v]) => [k.toLowerCase(), v])) as Keys
@@ -181,7 +186,7 @@ export class Heist extends Phaser.Scene {
 
     this.feet = { x: body.center.x, y: body.bottom }
     const over = guardOver(this.s, level, this.feet)
-    const zoom = over?.g.phase === 'watch' ? 1.8 : over?.g.phase === 'warn' ? 1.25 : 1
+    const zoom = SCALE * (over?.g.phase === 'watch' ? 1.8 : over?.g.phase === 'warn' ? 1.25 : 1)
     const cam = this.cameras.main
     cam.setZoom(cam.zoom + (zoom - cam.zoom) * Math.min(1, deltaMs / 200))
 
@@ -257,7 +262,9 @@ export class Heist extends Phaser.Scene {
     if (s.loot && !disguised) g.fillStyle(C.gold2).fillRect(x + 3, feet - 14, 8, 7)
     updateFace(this.game, look, this.time.now)
     this.face.setPosition(actorX, headY)
-    this.beanie.setPosition(actorX, headY - HEAD_H / 2 + 2).setVisible(!disguised)
+    const beanieY = headY - HEAD_H / 2 + 2
+    this.beanie.setPosition(actorX, beanieY).setVisible(!disguised)
+    this.nameTag.setPosition(actorX, beanieY - this.beanie.height - 4).setVisible(!disguised && !this.caughtPanel)
   }
 }
 
@@ -277,11 +284,12 @@ export class Hud extends Phaser.Scene {
   constructor() { super('Hud') }
 
   create(): void {
+    this.cameras.main.setOrigin(0).setZoom(SCALE)
     this.g = this.add.graphics()
-    this.monitor = this.add.container(8, H - MONITOR_H - 24, [
-      this.add.rectangle(0, 0, MONITOR_W, MONITOR_H, C.night3).setOrigin(0),
-      this.add.rectangle(2, 2, MONITOR_W - 4, MONITOR_H - 4, C.night0).setOrigin(0),
-      this.add.image(2, 2, 'face').setOrigin(0).setScale(2)
+    this.monitor = this.add.container(8, H - MONITOR_H - 28, [
+      this.add.rectangle(0, 0, MONITOR_W + 4, MONITOR_H + 4, C.night3).setOrigin(0),
+      this.add.rectangle(2, 2, MONITOR_W, MONITOR_H, C.night0).setOrigin(0),
+      this.add.image(2, 2, 'face').setOrigin(0).setDisplaySize(MONITOR_W, MONITOR_H)
     ]).setVisible(false)
     this.rec = this.add.circle(7, 7, 2, C.red2)
     this.monitor.add(this.rec)
@@ -296,7 +304,7 @@ export class Hud extends Phaser.Scene {
       .setOrigin(0.5).setPadding(8)
     this.caughtBackdrop = this.add.rectangle(W / 2, H / 2, 344, 144, C.night0)
       .setStrokeStyle(2, C.night3).setVisible(false)
-    this.caughtCam = this.add.image(128, H / 2, 'face').setScale(3).setVisible(false)
+    this.caughtCam = this.add.image(128, H / 2, 'face').setDisplaySize(48, 60).setVisible(false)
     this.caught = this.add.text(294, H / 2, '', {
       ...panel, fontSize: '12px', wordWrap: { width: 212 }
     }).setOrigin(0.5).setVisible(false)
@@ -340,6 +348,7 @@ export class Result extends Phaser.Scene {
   constructor() { super('Result') }
 
   create(s: State): void {
+    this.cameras.main.setOrigin(0).setZoom(SCALE)
     this.add.text(W / 2, 60, 'ESCAPED', { ...TEXT, fontSize: '32px', color: '#e8b84a' }).setOrigin(0.5)
     const mins = Math.floor(s.time / 60), secs = Math.floor(s.time % 60).toString().padStart(2, '0')
     const lines = [

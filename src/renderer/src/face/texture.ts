@@ -1,11 +1,11 @@
 import type Phaser from 'phaser'
 import { signals } from '../signals'
-import { cropBox, FACE_W, FACE_H, recolour, type Look, type SkinPalette } from './crop'
+import { cropBox, FACE_W, FACE_H, medianFilter, recolour, unsharpMask, type Look, type SkinPalette } from './crop'
 
-function canvas(): HTMLCanvasElement {
+function canvas(w = FACE_W, h = FACE_H): HTMLCanvasElement {
   const face = document.createElement('canvas')
-  face.width = FACE_W
-  face.height = FACE_H
+  face.width = w
+  face.height = h
   return face
 }
 
@@ -14,10 +14,19 @@ const ctx = face.getContext('2d', { willReadFrequently: true })!
 ctx.fillStyle = '#b57e5a'
 ctx.fillRect(0, 0, FACE_W, FACE_H)
 ctx.fillStyle = '#2a1a14'
-ctx.fillRect(8, 16, 4, 4)
-ctx.fillRect(20, 16, 4, 4)
-ctx.fillRect(12, 27, 8, 3)
-let raw = ctx.getImageData(0, 0, FACE_W, FACE_H) // last un-recoloured face (placeholder until the camera gives one)
+ctx.fillRect(12, 24, 6, 6)
+ctx.fillRect(30, 24, 6, 6)
+ctx.fillRect(18, 41, 12, 4)
+const raw = ctx.getImageData(0, 0, FACE_W, FACE_H) // last cleaned face, before recolouring
+const pixels = ctx.createImageData(FACE_W, FACE_H)
+
+const WORK_W = 3 * FACE_W, WORK_H = 3 * FACE_H
+const work = canvas(WORK_W, WORK_H)
+const workCtx = work.getContext('2d', { willReadFrequently: true })!
+const filtered = workCtx.createImageData(WORK_W, WORK_H)
+workCtx.setTransform(-1, 0, 0, 1, WORK_W, 0)
+ctx.imageSmoothingEnabled = true
+ctx.imageSmoothingQuality = 'high'
 
 let lastAt = -Infinity
 let lastLook: Look | undefined
@@ -37,20 +46,23 @@ export function updateFace(game: Phaser.Game, look: Look, now: number): void {
   const { w, h } = source ? sourceSize(source) : { w: 0, h: 0 }
   if (source && head && head.size > 0 && w && h) {
     const { sx, sy, sw, sh } = cropBox(head, w, h)
+    workCtx.clearRect(0, 0, WORK_W, WORK_H)
+    workCtx.drawImage(source, sx, sy, sw, sh, 0, 0, WORK_W, WORK_H)
+    // Canvas readback supplies its own ImageData. Reuse the destination for each filter.
+    medianFilter(workCtx.getImageData(0, 0, WORK_W, WORK_H).data, filtered.data, WORK_W, WORK_H)
+    workCtx.putImageData(filtered, 0, 0)
     ctx.clearRect(0, 0, FACE_W, FACE_H)
-    ctx.save()
-    ctx.translate(FACE_W, 0)
-    ctx.scale(-1, 1)
-    ctx.imageSmoothingEnabled = true
-    ctx.drawImage(source, sx, sy, sw, sh, 0, 0, FACE_W, FACE_H)
-    ctx.restore()
-    raw = ctx.getImageData(0, 0, FACE_W, FACE_H)
+    ctx.drawImage(work, 0, 0, FACE_W, FACE_H)
+    unsharpMask(ctx.getImageData(0, 0, FACE_W, FACE_H).data, raw.data, FACE_W, FACE_H)
   } else if (existing && look === lastLook) return // no new frame: keep the last image
 
-  const pixels = new ImageData(new Uint8ClampedArray(raw.data), FACE_W, FACE_H)
-  const reusePalette = skinPalette && look === lastLook && now >= paletteAt && now - paletteAt < 500
-  skinPalette = recolour(pixels.data, FACE_W, FACE_H, look, reusePalette ? skinPalette : undefined)
-  if (skinPalette && !reusePalette) paletteAt = now
+  pixels.data.set(raw.data)
+  const reusePalette = skinPalette && now >= paletteAt && now - paletteAt < 500
+  const palette = recolour(pixels.data, FACE_W, FACE_H, look, reusePalette ? skinPalette : undefined)
+  if (palette && !reusePalette) {
+    skinPalette = palette
+    paletteAt = now
+  }
   ctx.putImageData(pixels, 0, 0)
   const texture = existing
     ? game.textures.get('face') as Phaser.Textures.CanvasTexture

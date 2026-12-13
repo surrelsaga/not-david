@@ -1,10 +1,10 @@
 import Phaser from 'phaser'
-import { W, H } from './scenes'
+import { W, SCALE } from './scenes'
 import { signals } from './signals'
 import { validationMessage } from './signals/messages'
 import { sourceSize, updateFace } from './face/texture'
 
-const TEXT = { fontFamily: 'monospace', fontSize: '10px', color: '#f2ebde' }
+const TEXT = { fontFamily: 'monospace', fontSize: '10px', color: '#f2ebde', resolution: SCALE }
 const PREVIEW_W = 192, PREVIEW_H = 144
 const GUIDE_W = 96, GUIDE_H = 106
 
@@ -21,6 +21,7 @@ export class Scan extends Phaser.Scene {
   constructor() { super('Scan') }
 
   create(): void {
+    this.cameras.main.setOrigin(0).setZoom(SCALE)
     if (import.meta.env.DEV && location.hash.includes('autoplay')) {
       this.continue('Bot')
       return
@@ -41,7 +42,7 @@ export class Scan extends Phaser.Scene {
 
     this.add.text(340, 43, 'This is you:', TEXT).setOrigin(0.5)
     updateFace(this.game, 'skin', this.time.now)
-    this.add.image(340, 118, 'face').setScale(3)
+    this.add.image(340, 118, 'face').setDisplaySize(48, 60)
     this.status = this.add.text(x, 200, '', { ...TEXT, align: 'center', wordWrap: { width: 248 } }).setOrigin(0.5, 0)
     this.add.text(66, 239, 'Thief name:', TEXT)
     this.add.rectangle(143, 232, 120, 24, 0x1a1530).setOrigin(0).setStrokeStyle(1, 0x3a3260)

@@ -1,11 +1,11 @@
 import Phaser from 'phaser'
-import { W, H } from './scenes'
+import { W, H, SCALE } from './scenes'
 import { signals, type HeadPose } from './signals'
 import { validationMessage } from './signals/messages'
 
 const FIT_MS = 8000
 const BAR_WIDTH = 224
-const TEXT = { fontFamily: 'monospace', fontSize: '10px', color: '#f2ebde', align: 'center' }
+const TEXT = { fontFamily: 'monospace', fontSize: '10px', color: '#f2ebde', align: 'center', resolution: SCALE }
 
 export class Fitting extends Phaser.Scene {
   private elapsed = 0
@@ -19,6 +19,7 @@ export class Fitting extends Phaser.Scene {
   constructor() { super('Fitting') }
 
   create(): void {
+    this.cameras.main.setOrigin(0).setZoom(SCALE)
     this.elapsed = 0
     this.samples = 0
     this.total = { x: 0, y: 0, size: 0 }
