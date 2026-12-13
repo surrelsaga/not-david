@@ -15,6 +15,10 @@ function createWindow(): void {
     }
   })
   bindSmartSpectraIpc(win)
+  // Dev only: SHOT=/path.png saves a screenshot after SHOT_MS (default 3000) so the agent can check visuals.
+  if (process.env.SHOT) setTimeout(async () => {
+    require('node:fs').writeFileSync(process.env.SHOT!, (await win.webContents.capturePage()).toPNG())
+  }, Number(process.env.SHOT_MS ?? 3000))
   if (process.env.ELECTRON_RENDERER_URL) win.webContents.on('console-message', (e) => console.log('[renderer]', e.message))
   const hash = process.env.PROBE ? 'probe' : ''
   if (process.env.ELECTRON_RENDERER_URL) win.loadURL(`${process.env.ELECTRON_RENDERER_URL}#${hash}`)

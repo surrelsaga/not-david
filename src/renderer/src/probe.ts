@@ -24,7 +24,6 @@ const logEl = document.getElementById('log')!
 
 const t0 = performance.now()
 const log = (msg: string): void => {
-  console.log(msg) // forwarded to the terminal in dev, so results land in a file
   logEl.textContent = `${((performance.now() - t0) / 1000).toFixed(2)}s  ${msg}\n` + logEl.textContent!.slice(0, 20000)
 }
 
@@ -35,7 +34,7 @@ const s = {
 }
 // Reaction tests: press a key the instant you act; we log how long until the SDK reports it.
 const pending: Record<string, number | undefined> = {}
-const KEYS: Record<string, string> = { b: 'blink', t: 'talk', h: 'HAPPY', n: 'NEUTRAL', s: 'SURPRISE', a: 'ANGRY' }
+const KEYS: Record<string, string> = { b: 'blink', t: 'talk', h: 'HAPPY', n: 'NEUTRAL', s: 'SURPRISE' }
 addEventListener('keydown', (e) => {
   const what = KEYS[e.key]
   if (what) { pending[what] = performance.now(); log(`[test] ${what} armed`) }
@@ -93,7 +92,6 @@ sdk.on('metrics', (buf) => {
 
 let lastPackets = 0
 setInterval(() => { s.pps = s.packets - lastPackets; lastPackets = s.packets }, 1000)
-setInterval(() => log(`[snap] pps=${s.pps} lag=${s.lagMs.toFixed(0)}ms code=${s.code} blinks=${s.blinks} top=${s.expr.slice(0, 3).map(([n, c]) => `${n}:${c.toFixed(0)}`).join(' ')}`), 5000)
 
 function draw(): void {
   ctx.clearRect(0, 0, 640, 360)
@@ -114,7 +112,7 @@ function draw(): void {
     ...s.expr.map(([n, c]) => `  ${n.padEnd(10)} ${c.toFixed(0).padStart(3)} ${'#'.repeat(Math.round(c / 4))}`),
     '',
     'tests: press the key the instant you act → log shows detection delay',
-    '  B blink   T talk   H smile   N neutral   S surprise/scream   A angry'
+    '  B blink   T talk   H smile   N neutral   S surprise/scream'
   ].join('\n')
   requestAnimationFrame(draw)
 }
