@@ -1,20 +1,16 @@
-// Keyboard stand-in for the SDK (BUILD_PLAN §5). The game reads only `Signals`;
-// M3 adds signals/sdk.ts with the same shape.
+// Keyboard stand-in for the SDK (BUILD_PLAN §5). Same `Signals` contract as signals/sdk.ts.
 import type { Face } from '../game/rules'
-
-export interface Signals {
-  validationCode: number // 0 = face OK
-  blinkCount: number // increments once per blink
-  talking: boolean
-  headOffset: number // 0..1, distance from the calibrated head position
-  expression: Record<Face, number> // 0..100
-}
+import type { Signals } from './types'
 
 const EXPR: Record<string, Face> = { '1': 'neutral', '2': 'happy', '3': 'surprise' }
 let talkUntil = 0
 let headUntil = 0
 
 export const sim: Signals = {
+  ready: true,
+  validationHint: '',
+  head: { x: 0.5, y: 0.5, size: 0.3 },
+  setBaseline() {},
   validationCode: 0,
   blinkCount: 0,
   get talking() { return performance.now() < talkUntil },

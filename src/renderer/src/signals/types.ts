@@ -1,0 +1,19 @@
+// The contract between signal sources (keyboard sim, SmartSpectra SDK) and the game.
+// The game reads only `Signals`. Owned by the lead; workers build against it, don't change it.
+import type { Face } from '../game/rules'
+
+/** Where the face sits in the camera frame, normalized 0..1 by frame width/height. */
+export interface HeadPose { x: number; y: number; size: number } // size = face width / frame width
+
+export interface Signals {
+  ready: boolean // receiving face data (sim: always true)
+  validationCode: number // 0 = face OK; SDK ValidationCode otherwise
+  validationHint: string // SDK hint text, '' when OK
+  blinkCount: number // increments once per blink onset
+  talking: boolean
+  headOffset: number // 0..1+, distance of `head` from the calibrated baseline (0 when no baseline)
+  head: HeadPose | null // latest pose, null when no face
+  expression: Record<Face, number> // 0..100, smoothed
+  /** Set by the calibration scene; headOffset is measured from it. */
+  setBaseline(pose: HeadPose): void
+}
