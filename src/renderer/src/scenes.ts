@@ -5,7 +5,8 @@ import {
   EXHIBIT_NAME, exhibitAt, FACE_WORD, guardOver, levelFromTiled, newState, respawn, step, topFace,
   type Event, type Face, type State
 } from './game/rules'
-import { signals } from './signals'
+import { signals, usingCamera } from './signals'
+import { validationMessage } from './signals/messages'
 import type { Bot, Controls } from './dev/autoplay'
 
 export const W = 480, H = 270
@@ -266,9 +267,10 @@ export class Hud extends Phaser.Scene {
     this.msg = this.add.text(W / 2, 40, '', TEXT).setOrigin(0.5, 0)
     this.labels = this.add.text(8, 26, '', { ...TEXT, color: '#c0344a' })
     const panel = { ...TEXT, fontSize: '16px', align: 'center', backgroundColor: '#0e0b1a' }
-    this.pause = this.add.text(W / 2, H / 2, 'You stepped off your pedestal:\nget back in frame', panel).setOrigin(0.5).setPadding(8)
+    this.pause = this.add.text(W / 2, H / 2, '', { ...panel, fontSize: '13px', wordWrap: { width: W - 32 } })
+      .setOrigin(0.5).setPadding(8)
     this.caught = this.add.text(W / 2, H / 2, '', panel).setOrigin(0.5).setPadding(10)
-    this.add.text(W / 2, H - 2, '←→ move  ↑/Space jump  ↑↓ ladder  R restart\nB blink  H head  T talk  1 blank  2 smile  3 scream  hold V lose face', { ...TEXT, align: 'center', color: '#9ec0e8', backgroundColor: '#0e0b1aaa' })
+    this.add.text(W / 2, H - 2, '←→ move  ↑/Space jump  ↑↓ ladder  R restart' + (usingCamera ? '' : '\nB blink  H head  T talk  1 blank  2 smile  3 scream  hold V lose face'), { ...TEXT, align: 'center', color: '#9ec0e8', backgroundColor: '#0e0b1aaa' })
       .setOrigin(0.5, 1).setPadding(3, 1)
   }
 
@@ -288,6 +290,10 @@ export class Hud extends Phaser.Scene {
     for (const [t, until] of heist.labels) if (until < now) heist.labels.delete(t)
     this.labels.setText([...heist.labels.keys()].map((t) => '● ' + t).join('\n'))
     this.pause.setVisible(s.paused)
+    if (s.paused) {
+      const message = validationMessage(signals.validationCode, signals.validationHint)
+      this.pause.setText(['You stepped off your pedestal: get back in frame', message])
+    }
     this.caught.setVisible(heist.caughtPanel)
       .setText(`CAUGHT\n${s.reason}\n\nSPACE  back to checkpoint\nR  restart the run`)
   }

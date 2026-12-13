@@ -3,6 +3,9 @@ import Phaser from 'phaser'
 if (location.hash === '#probe') import('./probe')
 else {
   const { Heist, Hud, Result, W, H } = await import('./scenes')
+  const { Fitting } = await import('./fitting')
+  const { startSignals } = await import('./signals')
+  startSignals()
   new Phaser.Game({
     type: Phaser.AUTO,
     width: W,
@@ -11,6 +14,6 @@ else {
     physics: { default: 'arcade', arcade: { gravity: { x: 0, y: 700 } } },
     backgroundColor: '#0e0b1a',
     scale: { mode: Phaser.Scale.FIT, autoCenter: Phaser.Scale.CENTER_BOTH },
-    scene: [Heist, Hud, Result]
+    scene: [Fitting, Heist, Hud, Result]
   })
 }

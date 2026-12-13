@@ -1,3 +1,15 @@
-// The signal source the game uses. M3: the lead switches this to the SDK once signals/sdk.ts lands.
-export { sim as signals } from './sim'
+// The signal source the game uses: the camera (SmartSpectra SDK) by default.
+// The keyboard sim is used with #sim or #autoplay (dev), or when no API key is set.
+import { sim } from './sim'
+import { sdkSignals, startSdk } from './sdk'
+import type { Signals } from './types'
+
+const wantSim = /sim|autoplay/.test(location.hash) || !import.meta.env.RENDERER_VITE_PRESAGE_API_KEY
+export const usingCamera = !wantSim
+export const signals: Signals = usingCamera ? sdkSignals : sim
+
+/** Start the camera if we're using it. Errors are logged; the fitting scene shows "Starting camera…" until data arrives. */
+export function startSignals(): void {
+  if (usingCamera) startSdk().catch((e: unknown) => console.error('[sdk] start failed', e))
+}
 export type { Signals, HeadPose } from './types'
