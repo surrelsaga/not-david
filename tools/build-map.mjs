@@ -49,6 +49,14 @@ rows.forEach((row, r) => [...row].forEach((ch, c) => {
   else if (EXHIBIT[ch]) add('exhibit', c, r, { kind: EXHIBIT[ch][0], face: EXHIBIT[ch][1] })
 }))
 
+// Ladder shafts are in shadow: one rect per vertical run of H.
+for (let c = 0; c < W; c++) for (let r = 0; r < H; r++) {
+  if (at(c, r) !== 'H' || at(c, r - 1) === 'H') continue
+  let end = r
+  while (at(c, end + 1) === 'H') end++
+  objects.push({ id: id++, name: '', type: 'shadow', x: c * T, y: r * T, width: T, height: (end - r + 1) * T, rotation: 0, visible: true, properties: [] })
+}
+
 const neutral = objects.filter((o) => o.properties.some((p) => p.value === 'neutral')).length
 if (neutral > 1) throw new Error(`max one neutral exhibit per map, found ${neutral}`)
 

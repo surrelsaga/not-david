@@ -6,7 +6,7 @@ export interface Pt { x: number; y: number }
 export interface Rect { x: number; y: number; w: number; h: number }
 export interface Exhibit extends Pt { kind: Kind; face: Face } // y = floor the feet stand on
 export interface GuardDef extends Pt { facing: number; zone: Rect }
-export interface Level { spawn: Pt; exit: Pt; painting: Pt; checkpoints: Pt[]; exhibits: Exhibit[]; guards: GuardDef[] }
+export interface Level { spawn: Pt; exit: Pt; painting: Pt; checkpoints: Pt[]; exhibits: Exhibit[]; guards: GuardDef[]; shadows: Rect[] }
 
 export const TUNE = {
   away: [2.2, 4.2], warn: 1, watch: [2, 3.8], doubleTake: 2, grace: 0.3,
@@ -50,8 +50,9 @@ const near = (a: Pt, b: Pt, dx: number, dy: number): boolean => Math.abs(a.x - b
 export const exhibitAt = (level: Level, p: Pt): Exhibit | undefined =>
   level.exhibits.find((e) => near(e, p, TUNE.reach, 4))
 
-/** The guard whose light covers `p`, preferring one that's watching, then warning. */
+/** The guard whose light covers `p`, preferring one that's watching, then warning. Shadows (ladder shafts) are never lit. */
 export function guardOver(s: State, level: Level, p: Pt): { def: GuardDef; g: Guard } | undefined {
+  if (level.shadows.some((r) => inRect(r, p))) return undefined
   const here = level.guards.map((def, i) => ({ def, g: s.guards[i] })).filter(({ def }) => inRect(def.zone, p))
   const rank = { watch: 0, warn: 1, away: 2 }
   return here.sort((a, b) => rank[a.g.phase] - rank[b.g.phase])[0]
@@ -134,10 +135,11 @@ export function levelFromTiled(map: { layers: { name: string; objects?: TiledObj
   return {
     spawn: one('spawn'), exit: one('exit'), painting: one('painting'),
     checkpoints: objs.filter((o) => o.type === 'checkpoint').map(pt),
+    shadows: objs.filter((o) => o.type === 'shadow').map((o) => ({ x: o.x, y: o.y, w: o.width!, h: o.height! })),
     exhibits: objs.filter((o) => o.type === 'exhibit').map((o) => ({ ...pt(o), kind: prop(o, 'kind'), face: prop(o, 'face') })),
     guards: objs.filter((o) => o.type === 'guard').map((o) => ({
       ...pt(o), facing: prop(o, 'facing'), zone: { x: prop(o, 'zx'), y: prop(o, 'zy'), w: prop(o, 'zw'), h: prop(o, 'zh') }
     }))
   }
 }
-interface TiledObject { type: string; x: number; y: number; properties?: { name: string; value: unknown }[] }
+interface TiledObject { type: string; x: number; y: number; width?: number; height?: number; properties?: { name: string; value: unknown }[] }

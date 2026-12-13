@@ -87,6 +87,13 @@ test('checkpoint, loot, caught → respawn at checkpoint with loot; exit escapes
   expect(s.over).toBe('escaped')
 })
 
+test('ladder shafts are in shadow: climbing in a watched zone is safe', () => {
+  const s = watching()
+  const ladder = level.shadows.find((r) => r.y + r.h === ex.y)! // the ladder up from floor 1
+  step(s, level, { ...idle, x: ladder.x + 8, y: ladder.y + ladder.h - 40, moving: true }, 0.016)
+  expect(s.over).toBeNull()
+})
+
 test('guardOver prefers the watching guard', () => {
   expect(guardOver(watching(), level, idle)?.g.phase).toBe('watch')
 })

@@ -6,6 +6,7 @@ import {
   type Event, type Face, type State
 } from './game/rules'
 import { sim as signals } from './signals/sim'
+import type { Bot, Controls } from './dev/autoplay'
 
 export const W = 480, H = 270
 const MOVE = { speed: 90, jump: 270, climb: 110 }
@@ -60,6 +61,7 @@ export class Heist extends Phaser.Scene {
   private climbing = false
   private ending = false
   private eyesShutUntil = 0
+  private bot?: Bot
 
   constructor() { super('Heist') }
 
@@ -105,6 +107,8 @@ export class Heist extends Phaser.Scene {
     this.keys = this.input.keyboard!.addKeys('LEFT,RIGHT,UP,DOWN,A,D,W,S,SPACE,R') as never
     this.keys = Object.fromEntries(Object.entries(this.keys).map(([k, v]) => [k.toLowerCase(), v])) as Keys
     this.scene.launch('Hud')
+    this.feet = { x: this.player.x, y: this.player.y + 12 }
+    if (import.meta.env.DEV && location.hash.includes('autoplay')) import('./dev/autoplay').then((m) => { this.bot = new m.Bot() })
   }
 
   say(text: string, ms = 1800): void { this.msg = { text, until: this.time.now + ms } }
@@ -113,9 +117,21 @@ export class Heist extends Phaser.Scene {
     const k = this.keys
     if (Phaser.Input.Keyboard.JustDown(k.r)) { this.scene.restart(); return }
     const body = this.player.body as Phaser.Physics.Arcade.Body
+    this.feet = { x: body.center.x, y: body.bottom }
+    const onLadder = !!this.ladders.getTileAtWorldXY(body.center.x, body.center.y)
+    const space = Phaser.Input.Keyboard.JustDown(k.space)
+    const ctl: Controls = this.bot
+      ? this.bot.tick({ feet: this.feet, grounded: body.blocked.down, s: this.s, level, caughtPanel: this.caughtPanel, now: this.time.now })
+      : {
+          dir: (k.right.isDown || k.d.isDown ? 1 : 0) - (k.left.isDown || k.a.isDown ? 1 : 0),
+          up: k.up.isDown || k.w.isDown,
+          down: k.down.isDown || k.s.isDown,
+          jump: space || (!onLadder && (Phaser.Input.Keyboard.JustDown(k.up) || Phaser.Input.Keyboard.JustDown(k.w))),
+          respawn: space
+        }
     if (this.s.over === 'caught') {
       body.setVelocity(0, 0)
-      if (this.caughtPanel && Phaser.Input.Keyboard.JustDown(k.space)) {
+      if (this.caughtPanel && ctl.respawn) {
         const at = respawn(this.s, level)
         body.reset(at.x, at.y - 12)
         this.caughtPanel = false; this.ending = false; this.climbing = false
@@ -126,10 +142,7 @@ export class Heist extends Phaser.Scene {
 
     if (this.s.paused) { body.setVelocityX(0); if (this.climbing) body.setVelocityY(0) } // a pause freezes you too
     // movement: walk, jump, ladders
-    const dir = (k.right.isDown || k.d.isDown ? 1 : 0) - (k.left.isDown || k.a.isDown ? 1 : 0)
-    const up = k.up.isDown || k.w.isDown, down = k.down.isDown || k.s.isDown
-    const onLadder = !!this.ladders.getTileAtWorldXY(body.center.x, body.center.y)
-    const jump = Phaser.Input.Keyboard.JustDown(k.space) || (!onLadder && (Phaser.Input.Keyboard.JustDown(k.up) || Phaser.Input.Keyboard.JustDown(k.w)))
+    const { dir, up, down, jump } = ctl
     if (onLadder && (up || down)) this.climbing = true
     if (!onLadder) this.climbing = false
     body.setAllowGravity(!this.climbing)
@@ -166,6 +179,7 @@ export class Heist extends Phaser.Scene {
 
     if (this.s.over && !this.ending) {
       this.ending = true
+      if (this.s.over === 'escaped') console.log(`[run] ESCAPED in ${this.s.time.toFixed(1)} s, caught ${this.s.catches}x`)
       if (this.s.over === 'escaped') this.time.delayedCall(300, () => { this.scene.stop('Hud'); this.scene.start('Result', { ...this.s }) })
       else this.time.delayedCall(900, () => { this.caughtPanel = true })
     }

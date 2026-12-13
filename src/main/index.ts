@@ -15,6 +15,7 @@ function createWindow(): void {
     }
   })
   bindSmartSpectraIpc(win)
+  if (process.env.ELECTRON_RENDERER_URL) win.webContents.on('console-message', (e) => console.log('[renderer]', e.message))
   // Dev only, so the agent can check visuals without a person at the keyboard:
   //   SHOT=/dir/name  SHOT_MS=3000,6000      -> /dir/name-3000.png, /dir/name-6000.png
   //   KEYS="0:Right:down,1500:Right:up,..."   -> scripted key presses (ms:keyCode:down|up)
