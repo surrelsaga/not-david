@@ -21,7 +21,7 @@ interface FacePacket {
   blinking?: readonly Detection[] | null
   talking?: readonly Detection[] | null
   expression?: readonly Expression[] | null
-  landmarks?: readonly { value?: readonly Point[] | null }[] | null
+  landmarks?: readonly (Timestamped & { value?: readonly Point[] | null })[] | null
 }
 
 interface FrameSize {
@@ -31,12 +31,79 @@ interface FrameSize {
 
 const EXPRESSION_TYPES = { happy: 5, neutral: 6, surprise: 8 } as const
 const EXPRESSION_TIME_CONSTANT_US = 200_000
+const EYES = [
+  [33, 160, 158, 133, 153, 144],
+  [362, 385, 387, 263, 373, 380]
+] as const
+const EAR_BASELINE_ALPHA = 0.02
+const EAR_MAX_CLOSURE_US = 400_000
+const BLINK_MERGE_WINDOW_US = 350_000
+const BLINK_HISTORY_US = 5_000_000
+const EAR_WARMUP_US = 1_000_000
+const EAR_WARMUP_OPEN_SAMPLES = 15
+
+function distance(a: Point | undefined, b: Point | undefined): number {
+  return Math.hypot((a?.x ?? NaN) - (b?.x ?? NaN), (a?.y ?? NaN) - (b?.y ?? NaN))
+}
+
+export function eyeOpenness(points: readonly Point[] | null | undefined): number | null {
+  if (!points || points.length < 478) return null
+
+  let total = 0
+  for (const [a, b, c, d, e, f] of EYES) {
+    const width = distance(points[a], points[d])
+    total += (distance(points[b], points[f]) + distance(points[c], points[e])) / (2 * width)
+  }
+  return Number.isFinite(total) ? total / EYES.length : null
+}
+
+export function createEarBlinkState() {
+  return { blinkCount: 0, closedAt: null as number | null, openness: null as number | null, baseline: null as number | null }
+}
+
+export function applyEarBlink(
+  state: ReturnType<typeof createEarBlinkState>,
+  openness: number | null,
+  at: number,
+  { closedRatio = 0.6, openRatio = 0.8 } = {}
+): number | null {
+  state.openness = openness
+  if (openness === null || !Number.isFinite(at)) return null
+
+  if (state.baseline === null) {
+    if (openness > 0) state.baseline = openness
+    return null
+  }
+
+  let onset: number | null = null
+  if (state.closedAt !== null) {
+    if (at - state.closedAt > EAR_MAX_CLOSURE_US) {
+      state.baseline = openness
+      state.closedAt = null
+    } else if (openness > openRatio * state.baseline) {
+      onset = state.closedAt
+      state.closedAt = null
+      state.blinkCount++
+    }
+  } else if (openness < closedRatio * state.baseline) {
+    state.closedAt = at
+  }
+
+  if (state.closedAt === null) state.baseline += EAR_BASELINE_ALPHA * (openness - state.baseline)
+  return onset
+}
 
 export function createFaceState() {
   return {
     blinkCount: 0,
     blinkOn: false,
-    blinkTimestamp: -Infinity,
+    blinkEntries: new Map<number, number>(),
+    newestBlinkTimestamp: -Infinity,
+    countedBlinkOnsets: [] as number[],
+    earBlink: createEarBlinkState(),
+    earStartedAt: null as number | null,
+    earTimestamp: -Infinity,
+    earOpenSamples: 0,
     talking: false,
     talkingTimestamp: -Infinity,
     expression: { happy: 0, neutral: 100, surprise: 0 },
@@ -84,13 +151,56 @@ export function headOffset(head: HeadPose | null, baseline: HeadPose | null): nu
 }
 
 export function applyFace(state: FaceState, face: FacePacket, frame: FrameSize): void {
+  const onsets: number[] = []
+  const previousNewestBlink = state.newestBlinkTimestamp
   for (const blink of face.blinking ?? []) {
     const at = timestamp(blink)
-    if (at <= state.blinkTimestamp) continue
+    if (!Number.isFinite(at) || at < state.newestBlinkTimestamp - BLINK_HISTORY_US) continue
+    state.newestBlinkTimestamp = Math.max(state.newestBlinkTimestamp, at)
     const detected = !!blink.detected
-    if (detected && !state.blinkOn) state.blinkCount++
+    const flag = detected ? 2 : 1
+    const seen = state.blinkEntries.get(at) ?? 0
+    if (seen & flag) continue
+    state.blinkEntries.set(at, seen | flag)
+    if (detected && !state.blinkOn) onsets.push(at)
     state.blinkOn = detected
-    state.blinkTimestamp = at
+  }
+  if (state.newestBlinkTimestamp > previousNewestBlink) {
+    const cutoff = state.newestBlinkTimestamp - BLINK_HISTORY_US
+    for (const at of state.blinkEntries.keys()) {
+      if (at < cutoff) state.blinkEntries.delete(at)
+    }
+  }
+
+  const landmarks = face.landmarks ?? []
+  for (const entry of landmarks) {
+    if (entry.timestamp == null) continue
+    const at = timestamp(entry)
+    if (!Number.isFinite(at) || at <= state.earTimestamp) continue
+    const openness = eyeOpenness(entry.value)
+    if (openness === null) continue
+
+    state.earStartedAt ??= at
+    state.earTimestamp = at
+    const onset = applyEarBlink(state.earBlink, openness, at)
+    if (onset !== null &&
+        onset - state.earStartedAt >= EAR_WARMUP_US &&
+        state.earOpenSamples >= EAR_WARMUP_OPEN_SAMPLES) {
+      onsets.push(onset)
+    }
+    if (state.earBlink.closedAt === null && state.earBlink.baseline !== null) {
+      state.earOpenSamples = Math.min(state.earOpenSamples + 1, EAR_WARMUP_OPEN_SAMPLES)
+    }
+  }
+
+  onsets.sort((a, b) => a - b)
+  for (const at of onsets) {
+    // EAR can confirm an earlier blink after the SDK has reported a later one.
+    const cutoff = Math.max(at, ...state.countedBlinkOnsets) - BLINK_HISTORY_US
+    if (at < cutoff || state.countedBlinkOnsets.some((onset) => Math.abs(at - onset) <= BLINK_MERGE_WINDOW_US)) continue
+    state.blinkCount++
+    state.countedBlinkOnsets = state.countedBlinkOnsets.filter((onset) => onset >= cutoff)
+    state.countedBlinkOnsets.push(at)
   }
 
   const talk = face.talking?.at(-1)
@@ -111,7 +221,6 @@ export function applyFace(state: FaceState, face: FacePacket, frame: FrameSize):
     state.expressionTimestamp = at
   }
 
-  const landmarks = face.landmarks ?? []
   for (let i = landmarks.length - 1; i >= 0; i--) {
     const pose = headPose(landmarks[i].value, frame)
     if (pose) {
