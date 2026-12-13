@@ -7,6 +7,8 @@ import {
 } from './game/rules'
 import { signals, usingCamera } from './signals'
 import { validationMessage } from './signals/messages'
+import { type Look } from './face/crop'
+import { snapshotFace, updateFace } from './face/texture'
 import type { Bot, Controls } from './dev/autoplay'
 
 export const W = 480, H = 270
@@ -23,17 +25,15 @@ const C = {
 }
 const TEXT = { fontFamily: 'monospace', fontSize: '8px', color: '#f2ebde' }
 
-type Look = 'skin' | 'stone' | 'paint'
-function drawHead(g: Phaser.GameObjects.Graphics, x: number, y: number, face: Face, o: { blink?: boolean; talk?: boolean; look?: Look; s?: number } = {}): void {
+function drawHead(g: Phaser.GameObjects.Graphics, x: number, y: number, face: Face, o: { look?: Look; s?: number } = {}): void {
   const s = o.s ?? 1
   g.fillStyle(o.look === 'stone' ? C.marble3 : o.look === 'paint' ? C.wood2 : C.skin)
   g.fillEllipse(x, y, 10 * s, 12 * s)
   g.fillStyle(C.night0)
   for (const dx of [-2, 2]) {
-    if (o.blink) g.fillRect(x + dx * s - s, y - s, 2 * s, Math.max(1, s / 2))
-    else g.fillRect(x + dx * s - s / 2, y - 1.5 * s, s, (face === 'surprise' ? 2 : 1) * s)
+    g.fillRect(x + dx * s - s / 2, y - 1.5 * s, s, (face === 'surprise' ? 2 : 1) * s)
   }
-  if (o.talk || face === 'surprise') g.fillRect(x - s, y + 2 * s, 2 * s, 3 * s)
+  if (face === 'surprise') g.fillRect(x - s, y + 2 * s, 2 * s, 3 * s)
   else if (face === 'happy') { g.fillRect(x - 2 * s, y + 2 * s, s, s); g.fillRect(x + s, y + 2 * s, s, s); g.fillRect(x - s, y + 3 * s, 2 * s, s) }
   else g.fillRect(x - 1.5 * s, y + 3 * s, 3 * s, s)
 }
@@ -54,6 +54,8 @@ export class Heist extends Phaser.Scene {
   caughtPanel = false
   feet = { x: 0, y: 0 } // player position for the HUD
   private dyn!: Phaser.GameObjects.Graphics
+  private face!: Phaser.GameObjects.Image
+  private beanie!: Phaser.GameObjects.Rectangle
   private bangs: Phaser.GameObjects.Text[] = []
   private player!: Phaser.Physics.Arcade.Image
   private ladders!: Phaser.Tilemaps.TilemapLayer
@@ -61,7 +63,6 @@ export class Heist extends Phaser.Scene {
   private last = { blinks: 0, head: false, talking: false }
   private climbing = false
   private ending = false
-  private eyesShutUntil = 0
   private bot?: Bot
 
   constructor() { super('Heist') }
@@ -94,11 +95,15 @@ export class Heist extends Phaser.Scene {
     this.ladders = map.createLayer('ladders', tiles)!
     this.drawProps()
     this.dyn = this.add.graphics()
+    updateFace(this.game, 'skin', this.time.now)
+    this.face = this.add.image(0, 0, 'face').setDisplaySize(12, 15)
+    this.beanie = this.add.rectangle(0, 0, 12, 3, C.night0)
     this.bangs = level.guards.map((g) => this.add.text(g.x, g.y - 52, '!', { ...TEXT, fontSize: '16px', color: '#e8b84a' }).setOrigin(0.5))
 
     this.physics.world.setBounds(0, 0, map.widthInPixels, map.heightInPixels)
     // Dev only: #spawn=x,y starts the thief anywhere, for testing the level.
-    const devSpawn = import.meta.env.DEV && new URLSearchParams(location.hash.slice(1)).get('spawn')?.split(',').map(Number)
+    const devHash = location.hash.slice(1).replace(',spawn=', '&spawn=')
+    const devSpawn = import.meta.env.DEV && new URLSearchParams(devHash).get('spawn')?.split(',').map(Number)
     const start = devSpawn ? { x: devSpawn[0], y: devSpawn[1] } : level.spawn
     this.player = this.physics.add.image(start.x, start.y - 12, 'px').setDisplaySize(8, 24).setAlpha(0)
     this.player.setCollideWorldBounds(true)
@@ -164,7 +169,6 @@ export class Heist extends Phaser.Scene {
       face: topFace(signals.expression),
       faceOk: signals.validationCode === 0
     }, Math.min(deltaMs, 50) / 1000)
-    if (signals.blinkCount !== this.last.blinks || events.includes('autoBlink')) this.eyesShutUntil = this.time.now + 180
     this.last = { blinks: signals.blinkCount, head, talking }
     for (const e of events) {
       if (LABEL[e]) this.labels.set(LABEL[e]!, this.time.now + 900)
@@ -182,7 +186,11 @@ export class Heist extends Phaser.Scene {
       this.ending = true
       if (this.s.over === 'escaped') console.log(`[run] ESCAPED in ${this.s.time.toFixed(1)} s, caught ${this.s.catches}x`)
       if (this.s.over === 'escaped') this.time.delayedCall(300, () => { this.scene.stop('Hud'); this.scene.start('Result', { ...this.s }) })
-      else this.time.delayedCall(900, () => { this.caughtPanel = true })
+      else {
+        if (this.textures.exists('caughtcam')) this.textures.remove('caughtcam')
+        this.textures.addCanvas('caughtcam', snapshotFace())
+        this.time.delayedCall(900, () => { this.caughtPanel = true })
+      }
     }
   }
 
@@ -209,7 +217,7 @@ export class Heist extends Phaser.Scene {
   }
 
   private drawActors(dir: number): void {
-    const g = this.dyn.clear(), s = this.s, now = this.time.now
+    const g = this.dyn.clear(), s = this.s
     const body = this.player.body as Phaser.Physics.Arcade.Body
     // checkpoints: lit lantern = active
     for (const c of level.checkpoints) {
@@ -242,8 +250,9 @@ export class Heist extends Phaser.Scene {
     const look: Look = disguised ? (ex!.kind === 'statue' ? 'stone' : 'paint') : 'skin'
     g.fillStyle(look === 'stone' ? C.marble3 : look === 'paint' ? C.wood2 : C.night0).fillRect(x - 4, feet - 16, 8, 16)
     if (s.loot && !disguised) g.fillStyle(C.gold2).fillRect(x + 3, feet - 14, 8, 7)
-    drawHead(g, x, headY, topFace(signals.expression) ?? 'neutral', { blink: now < this.eyesShutUntil, talk: signals.talking, look })
-    if (!disguised) g.fillStyle(C.night0).fillRect(x - 6, headY - 7, 12, 3) // beanie
+    updateFace(this.game, look, this.time.now)
+    this.face.setPosition(Math.round(x), Math.round(headY))
+    this.beanie.setPosition(Math.round(x), Math.round(headY) - 6).setVisible(!disguised)
   }
 }
 
@@ -254,12 +263,23 @@ export class Hud extends Phaser.Scene {
   private msg!: Phaser.GameObjects.Text
   private labels!: Phaser.GameObjects.Text
   private pause!: Phaser.GameObjects.Text
+  private monitor!: Phaser.GameObjects.Container
+  private rec!: Phaser.GameObjects.Arc
+  private caughtBackdrop!: Phaser.GameObjects.Rectangle
+  private caughtCam!: Phaser.GameObjects.Image
   private caught!: Phaser.GameObjects.Text
 
   constructor() { super('Hud') }
 
   create(): void {
     this.g = this.add.graphics()
+    this.monitor = this.add.container(8, H - 68, [
+      this.add.rectangle(0, 0, 52, 64, C.night3).setOrigin(0),
+      this.add.rectangle(2, 2, 48, 60, C.night0).setOrigin(0),
+      this.add.image(2, 2, 'face').setOrigin(0).setScale(2)
+    ]).setVisible(false)
+    this.rec = this.add.circle(7, 7, 2, C.red2)
+    this.monitor.add(this.rec)
     this.add.text(W - 8, 14, 'suspicion', TEXT).setOrigin(1, 0)
     this.add.text(8, 12, 'eyes drying', TEXT)
     this.title = this.add.text(W / 2, 6, '', { ...TEXT, fontSize: '16px' }).setOrigin(0.5, 0)
@@ -269,7 +289,12 @@ export class Hud extends Phaser.Scene {
     const panel = { ...TEXT, fontSize: '16px', align: 'center', backgroundColor: '#0e0b1a' }
     this.pause = this.add.text(W / 2, H / 2, '', { ...panel, fontSize: '13px', wordWrap: { width: W - 32 } })
       .setOrigin(0.5).setPadding(8)
-    this.caught = this.add.text(W / 2, H / 2, '', panel).setOrigin(0.5).setPadding(10)
+    this.caughtBackdrop = this.add.rectangle(W / 2, H / 2, 344, 116, C.night0)
+      .setStrokeStyle(2, C.night3).setVisible(false)
+    this.caughtCam = this.add.image(119, H / 2, 'face').setScale(3).setVisible(false)
+    this.caught = this.add.text(282, H / 2, '', {
+      ...panel, fontSize: '12px', wordWrap: { width: 232 }
+    }).setOrigin(0.5).setVisible(false)
     this.add.text(W / 2, H - 2, '←→ move  ↑/Space jump  ↑↓ ladder  R restart' + (usingCamera ? '' : '\nB blink  H head  T talk  1 blank  2 smile  3 scream  hold V lose face'), { ...TEXT, align: 'center', color: '#9ec0e8', backgroundColor: '#0e0b1aaa' })
       .setOrigin(0.5, 1).setPadding(3, 1)
   }
@@ -283,6 +308,8 @@ export class Hud extends Phaser.Scene {
     g.fillStyle(C.night0).fillRect(8, 6, 60, 4)
     g.fillStyle(0xff8a5a).fillRect(8, 6, 60 * s.dry / 100, 4)
     const phase = guardOver(s, level, heist.feet)?.g.phase
+    this.monitor.setVisible(phase === 'watch' && !heist.caughtPanel)
+    this.rec.setVisible(Math.floor(now / 400) % 2 === 0)
     this.title.setText(phase === 'watch' ? 'FREEZE' : phase === 'warn' ? 'He\'s turning...' : 'Sneak').setColor(phase === 'watch' ? '#e8b84a' : '#f2ebde')
     const ex = exhibitAt(level, heist.feet)
     this.hint.setText(ex && phase && phase !== 'away' ? `${EXHIBIT_NAME[ex.kind][ex.face]}: hold a ${FACE_WORD[ex.face]}, don't blink` : '')
@@ -294,8 +321,13 @@ export class Hud extends Phaser.Scene {
       const message = validationMessage(signals.validationCode, signals.validationHint)
       this.pause.setText(['You stepped off your pedestal: get back in frame', message])
     }
+    this.caughtBackdrop.setVisible(heist.caughtPanel)
+    this.caughtCam.setVisible(heist.caughtPanel)
     this.caught.setVisible(heist.caughtPanel)
-      .setText(`CAUGHT\n${s.reason}\n\nSPACE  back to checkpoint\nR  restart the run`)
+    if (heist.caughtPanel) {
+      this.caughtCam.setTexture('caughtcam')
+      this.caught.setText(`${this.registry.get('thief') ?? 'The Shadow'} CAUGHT\n${s.reason}\n\nSPACE  back to checkpoint\nR  restart the run`)
+    } else this.caughtCam.setTexture('face')
   }
 }
 
@@ -306,6 +338,7 @@ export class Result extends Phaser.Scene {
     this.add.text(W / 2, 60, 'ESCAPED', { ...TEXT, fontSize: '32px', color: '#e8b84a' }).setOrigin(0.5)
     const mins = Math.floor(s.time / 60), secs = Math.floor(s.time % 60).toString().padStart(2, '0')
     const lines = [
+      `${this.registry.get('thief') ?? 'The Shadow'} escaped with the painting`,
       `${mins}:${secs} · caught ${s.catches}x · blinked ${s.blinks}x under the light · closest call ${Math.round(s.peak)}%`,
       s.blinks === 0 ? 'STONE COLD: zero blinks!' : 'Try for zero blinks: blink before the light hits.'
     ]

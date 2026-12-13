@@ -12,6 +12,7 @@ let stopping: Promise<void> | undefined
 
 export const sdkSignals: Signals = {
   ready: false,
+  source: null,
   validationCode: ValidationCode.kOk,
   validationHint: '',
   get blinkCount() { return faceState.blinkCount },
@@ -23,6 +24,12 @@ export const sdkSignals: Signals = {
 }
 
 function clearSession(): void {
+  const video = sdkSignals.source as HTMLVideoElement | null
+  if (video) {
+    video.pause()
+    video.srcObject = null
+    sdkSignals.source = null
+  }
   sdk?.destroy()
   sdk = undefined
   started = undefined
@@ -44,6 +51,12 @@ async function connect(): Promise<void> {
   let frame = DEFAULT_FRAME
 
   instance.on('streamAvailable', (stream) => {
+    const video = (sdkSignals.source as HTMLVideoElement | null) ?? document.createElement('video')
+    video.muted = true
+    video.playsInline = true
+    video.srcObject = stream
+    sdkSignals.source = video
+    void video.play().catch(() => undefined)
     const settings = stream.getVideoTracks()[0]?.getSettings()
     frame = { w: settings?.width || DEFAULT_FRAME.w, h: settings?.height || DEFAULT_FRAME.h }
   })

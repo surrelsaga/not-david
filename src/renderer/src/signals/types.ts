@@ -14,6 +14,9 @@ export interface Signals {
   headOffset: number // 0..1+, distance of `head` from the calibrated baseline (0 when no baseline)
   head: HeadPose | null // latest pose, null when no face
   expression: Record<Face, number> // 0..100, smoothed
+  /** Live picture the face head is cropped from (same frame the SDK sees, not mirrored); null until the camera runs.
+   *  Sim: a drawn stand-in face. `head` is normalized to this picture's size. Kept in memory only, never saved. */
+  source: HTMLVideoElement | HTMLCanvasElement | null
   /** Set by the calibration scene; headOffset is measured from it. */
   setBaseline(pose: HeadPose): void
 }
