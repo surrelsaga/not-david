@@ -1,6 +1,6 @@
 import type Phaser from 'phaser'
 import { signals } from '../signals'
-import { cropBox, FACE_W, FACE_H, recolour, type Look } from './crop'
+import { cropBox, FACE_W, FACE_H, recolour, type Look, type SkinPalette } from './crop'
 
 function canvas(): HTMLCanvasElement {
   const face = document.createElement('canvas')
@@ -14,13 +14,15 @@ const ctx = face.getContext('2d', { willReadFrequently: true })!
 ctx.fillStyle = '#b57e5a'
 ctx.fillRect(0, 0, FACE_W, FACE_H)
 ctx.fillStyle = '#2a1a14'
-ctx.fillRect(6, 12, 3, 3)
-ctx.fillRect(15, 12, 3, 3)
-ctx.fillRect(9, 20, 6, 2)
+ctx.fillRect(8, 16, 4, 4)
+ctx.fillRect(20, 16, 4, 4)
+ctx.fillRect(12, 27, 8, 3)
 let raw = ctx.getImageData(0, 0, FACE_W, FACE_H) // last un-recoloured face (placeholder until the camera gives one)
 
 let lastAt = -Infinity
 let lastLook: Look | undefined
+let skinPalette: SkinPalette | undefined
+let paletteAt = -Infinity
 
 export function sourceSize(source: HTMLVideoElement | HTMLCanvasElement): { w: number; h: number } {
   return 'videoWidth' in source
@@ -46,7 +48,9 @@ export function updateFace(game: Phaser.Game, look: Look, now: number): void {
   } else if (existing && look === lastLook) return // no new frame: keep the last image
 
   const pixels = new ImageData(new Uint8ClampedArray(raw.data), FACE_W, FACE_H)
-  recolour(pixels.data, FACE_W, FACE_H, look)
+  const reusePalette = skinPalette && look === lastLook && now >= paletteAt && now - paletteAt < 500
+  skinPalette = recolour(pixels.data, FACE_W, FACE_H, look, reusePalette ? skinPalette : undefined)
+  if (skinPalette && !reusePalette) paletteAt = now
   ctx.putImageData(pixels, 0, 0)
   const texture = existing
     ? game.textures.get('face') as Phaser.Textures.CanvasTexture

@@ -9,14 +9,14 @@ const PREVIEW_W = 192, PREVIEW_H = 144
 const GUIDE_W = 96, GUIDE_H = 106
 
 export class Scan extends Phaser.Scene {
-  private preview!: Phaser.Textures.CanvasTexture
-  private guide!: Phaser.GameObjects.Ellipse
+  private preview!: HTMLDivElement
+  private guide!: HTMLDivElement
+  private previewSource: typeof signals.source = null
   private status!: Phaser.GameObjects.Text
   private nameEntry!: Phaser.GameObjects.Text
   private prompt!: Phaser.GameObjects.Text
   private name = ''
   private fitSince: number | null = null
-  private lastPreview = -Infinity
 
   constructor() { super('Scan') }
 
@@ -27,18 +27,21 @@ export class Scan extends Phaser.Scene {
     }
     this.name = ''
     this.fitSince = null
-    this.lastPreview = -Infinity
-    this.preview = this.textures.createCanvas('scan-preview', PREVIEW_W, PREVIEW_H)!
     const x = 150, y = 116
     this.add.text(W / 2, 20, 'Face scan', { ...TEXT, fontSize: '20px', color: '#e8b84a' }).setOrigin(0.5)
     this.add.rectangle(x, y, PREVIEW_W + 4, PREVIEW_H + 4, 0x3a3260)
-    this.add.rectangle(x, y, PREVIEW_W, PREVIEW_H, 0x1a1530)
-    this.add.image(x, y, 'scan-preview')
-    this.guide = this.add.ellipse(x, y, GUIDE_W, GUIDE_H).setStrokeStyle(1, 0x9ec0e8)
+    this.preview = document.createElement('div')
+    this.preview.style.cssText = `width: ${PREVIEW_W}px; height: ${PREVIEW_H}px; overflow: hidden; background: #1a1530`
+    this.guide = document.createElement('div')
+    this.guide.style.cssText = `position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%);
+      width: ${GUIDE_W}px; height: ${GUIDE_H}px; box-sizing: border-box; border: 1px solid #9ec0e8;
+      border-radius: 50%`
+    this.preview.append(this.guide)
+    this.add.dom(x, y, this.preview).pointerEvents = 'none'
 
     this.add.text(340, 43, 'This is you:', TEXT).setOrigin(0.5)
     updateFace(this.game, 'skin', this.time.now)
-    this.add.image(340, 118, 'face').setScale(4)
+    this.add.image(340, 118, 'face').setScale(3)
     this.status = this.add.text(x, 200, '', { ...TEXT, align: 'center', wordWrap: { width: 248 } }).setOrigin(0.5, 0)
     this.add.text(66, 239, 'Thief name:', TEXT)
     this.add.rectangle(143, 232, 120, 24, 0x1a1530).setOrigin(0).setStrokeStyle(1, 0x3a3260)
@@ -49,7 +52,15 @@ export class Scan extends Phaser.Scene {
     keyboard.on('keydown', this.typeName, this)
     this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
       keyboard.off('keydown', this.typeName, this)
-      this.textures.remove('scan-preview')
+      const source = this.previewSource
+      source?.remove()
+      if (source instanceof HTMLVideoElement) {
+        // Chromium pauses a removed video. Resume it after detaching so the face texture still gets frames.
+        window.setTimeout(() => {
+          if (source.srcObject) void source.play().catch(() => undefined)
+        }, 0)
+      }
+      this.previewSource = null
     })
   }
 
@@ -57,20 +68,19 @@ export class Scan extends Phaser.Scene {
     const now = this.time.now
     updateFace(this.game, 'skin', now)
     const source = signals.source
-    const size = source && sourceSize(source)
-    const scale = size?.w && size.h ? Math.min(PREVIEW_W / size.w, PREVIEW_H / size.h) : 0
-    const w = size ? size.w * scale : 0, h = size ? size.h * scale : 0
-    if (source && scale && now - this.lastPreview >= 1000 / 15) {
-      const ctx = this.preview.getContext()
-      ctx.clearRect(0, 0, PREVIEW_W, PREVIEW_H)
-      ctx.save()
-      ctx.translate(PREVIEW_W, 0)
-      ctx.scale(-1, 1)
-      ctx.drawImage(source, (PREVIEW_W - w) / 2, (PREVIEW_H - h) / 2, w, h)
-      ctx.restore()
-      this.preview.refresh()
-      this.lastPreview = now
+    if (source !== this.previewSource) {
+      this.previewSource?.remove()
+      this.previewSource = source
+      if (source) {
+        Object.assign(source.style, {
+          display: 'block', width: '100%', height: '100%', objectFit: 'cover', transform: 'scaleX(-1)'
+        })
+        this.preview.prepend(source)
+      }
     }
+    const size = source && sourceSize(source)
+    const scale = size?.w && size.h ? Math.max(PREVIEW_W / size.w, PREVIEW_H / size.h) : 0
+    const w = size ? size.w * scale : 0, h = size ? size.h * scale : 0
 
     const head = signals.head
     const problem = validationMessage(signals.validationCode, signals.validationHint)
@@ -78,7 +88,7 @@ export class Scan extends Phaser.Scene {
     const fit = ready && !problem && !!head && head.size >= 0.18 && head.size <= 0.45
       && ((head.x - 0.5) * w / (GUIDE_W / 2)) ** 2 + ((head.y - 0.5) * h / (GUIDE_H / 2)) ** 2 <= 1
     this.fitSince = fit ? this.fitSince ?? now : null
-    this.guide.setStrokeStyle(1, fit ? 0xe8b84a : 0x9ec0e8)
+    this.guide.style.borderColor = fit ? '#e8b84a' : '#9ec0e8'
     this.status.setText(problem || (!ready ? 'Starting camera…' : fit ? 'Got you.' : 'Fit your face in the oval'))
     this.prompt.setText(this.canContinue() ? 'Enter to continue' : 'Hold your face in the oval')
   }
