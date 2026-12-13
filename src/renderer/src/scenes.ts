@@ -5,7 +5,7 @@ import {
   EXHIBIT_NAME, exhibitAt, FACE_WORD, guardOver, levelFromTiled, newState, respawn, step, topFace,
   type Event, type Face, type State
 } from './game/rules'
-import { sim as signals } from './signals/sim'
+import { signals } from './signals'
 import type { Bot, Controls } from './dev/autoplay'
 
 export const W = 480, H = 270
