@@ -8,7 +8,8 @@
     "build": "electron-vite build",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "probe": "PROBE=1 electron-vite dev"
+    "probe": "PROBE=1 electron-vite dev",
+    "map": "node tools/build-map.mjs"
   },
   "dependencies": {
     "@smartspectra/node-sdk": "^3.5.0",

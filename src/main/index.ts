@@ -15,12 +15,17 @@ function createWindow(): void {
     }
   })
   bindSmartSpectraIpc(win)
-  // Dev only: SHOT=/path.png saves a screenshot after SHOT_MS (default 3000) so the agent can check visuals.
-  if (process.env.SHOT) setTimeout(async () => {
-    require('node:fs').writeFileSync(process.env.SHOT!, (await win.webContents.capturePage()).toPNG())
-  }, Number(process.env.SHOT_MS ?? 3000))
-  if (process.env.ELECTRON_RENDERER_URL) win.webContents.on('console-message', (e) => console.log('[renderer]', e.message))
-  const hash = process.env.PROBE ? 'probe' : ''
+  // Dev only, so the agent can check visuals without a person at the keyboard:
+  //   SHOT=/dir/name  SHOT_MS=3000,6000      -> /dir/name-3000.png, /dir/name-6000.png
+  //   KEYS="0:Right:down,1500:Right:up,..."   -> scripted key presses (ms:keyCode:down|up)
+  if (process.env.SHOT) for (const ms of (process.env.SHOT_MS ?? '3000').split(',')) {
+    setTimeout(async () => require('node:fs').writeFileSync(`${process.env.SHOT}-${ms}.png`, (await win.webContents.capturePage()).toPNG()), Number(ms))
+  }
+  for (const k of process.env.KEYS?.split(',') ?? []) {
+    const [ms, keyCode, dir] = k.split(':')
+    setTimeout(() => win.webContents.sendInputEvent({ type: dir === 'up' ? 'keyUp' : 'keyDown', keyCode }), Number(ms))
+  }
+  const hash = process.env.PROBE ? 'probe' : (process.env.HASH ?? '') // HASH: dev-only, e.g. spawn=1448,608
   if (process.env.ELECTRON_RENDERER_URL) win.loadURL(`${process.env.ELECTRON_RENDERER_URL}#${hash}`)
   else win.loadFile(join(__dirname, '../renderer/index.html'), { hash })
 }

@@ -8,6 +8,7 @@ else {
     width: W,
     height: H,
     pixelArt: true,
+    physics: { default: 'arcade', arcade: { gravity: { x: 0, y: 700 } } },
     backgroundColor: '#0e0b1a',
     scale: { mode: Phaser.Scale.FIT, autoCenter: Phaser.Scale.CENTER_BOTH },
     scene: [Heist, Hud, Result]

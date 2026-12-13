@@ -2,32 +2,27 @@
 export type Face = 'happy' | 'neutral' | 'surprise'
 export type Kind = 'statue' | 'portrait'
 export type Phase = 'away' | 'warn' | 'watch'
-export interface Exhibit { x: number; kind: Kind; face: Face; name: string }
+export interface Pt { x: number; y: number }
+export interface Rect { x: number; y: number; w: number; h: number }
+export interface Exhibit extends Pt { kind: Kind; face: Face } // y = floor the feet stand on
+export interface GuardDef extends Pt { facing: number; zone: Rect }
+export interface Level { spawn: Pt; exit: Pt; painting: Pt; checkpoints: Pt[]; exhibits: Exhibit[]; guards: GuardDef[] }
 
 export const TUNE = {
-  speed: 80, // px/s
   away: [2.2, 4.2], warn: 1, watch: [2, 3.8], doubleTake: 2, grace: 0.3,
   blink: 14, head: 20, talk: 38, wrongFacePerSec: 32,
   drainPerSec: 6, dryPerSec: 26, dryRecoverPerSec: 30,
   doubleTakeAt: 50, exprThreshold: 50, reach: 10
 }
 
-// Grand Hall, BUILD_PLAN §7. At most one neutral exhibit per map.
-export const MAP = {
-  width: 1400, exitX: 32, paintingX: 1200, guardX: 1330,
-  exhibits: [
-    { x: 220, kind: 'statue', face: 'happy', name: 'Laughing Cherub' },
-    { x: 420, kind: 'portrait', face: 'neutral', name: 'The Duke' },
-    { x: 620, kind: 'statue', face: 'surprise', name: 'The Scream' },
-    { x: 820, kind: 'portrait', face: 'happy', name: 'Smiling Lady' },
-    { x: 1020, kind: 'statue', face: 'surprise', name: 'Howling Bust' }
-  ] as Exhibit[]
+export const FACE_WORD: Record<Face, string> = { happy: 'smile', neutral: 'blank face', surprise: 'scream' }
+export const EXHIBIT_NAME: Record<Kind, Record<Face, string>> = {
+  statue: { happy: 'Laughing Cherub', neutral: 'Calm Bust', surprise: 'The Howler' },
+  portrait: { happy: 'Smiling Lady', neutral: 'The Duke', surprise: 'The Scream' }
 }
 
-export const FACE_WORD: Record<Face, string> = { happy: 'smile', neutral: 'blank face', surprise: 'scream' }
-
-export interface Input {
-  dir: number // -1, 0, 1
+export interface Input extends Pt { // player feet position
+  moving: boolean // walking, jumping, falling or climbing
   blink: boolean // a blink happened since last step
   headMoved: boolean // head crossed the threshold since last step
   talkStarted: boolean
@@ -35,70 +30,114 @@ export interface Input {
   faceOk: boolean // validationCode === 0
 }
 
-export type Event = 'blink' | 'head' | 'talk' | 'wrongFace' | 'autoBlink' | 'doubleTake' | 'loot' | 'phew'
+export type Event = 'blink' | 'head' | 'talk' | 'wrongFace' | 'autoBlink' | 'doubleTake' | 'loot' | 'phew' | 'checkpoint'
 
-export const newState = () => ({
-  px: 70, loot: false,
-  phase: 'away' as Phase, phaseLeft: 2.5, watchT: 0, doubled: false,
-  sus: 0, dry: 0, peak: 0, blinks: 0, time: 0, paused: false,
+const rand = ([a, b]: number[], rnd: () => number): number => a + (b - a) * rnd()
+const newGuard = (rnd: () => number) => ({ phase: 'away' as Phase, phaseLeft: rand(TUNE.away, rnd) + rnd() * 2, watchT: 0, doubled: false })
+export type Guard = ReturnType<typeof newGuard>
+
+export const newState = (level: Level, rnd = Math.random) => ({
+  guards: level.guards.map(() => newGuard(rnd)),
+  loot: false, sus: 0, dry: 0, peak: 0, blinks: 0, catches: 0, time: 0, paused: false,
+  checkpoint: { ...level.spawn, loot: false },
   over: null as null | 'caught' | 'escaped', reason: ''
 })
 export type State = ReturnType<typeof newState>
 
-const rand = ([a, b]: number[], rnd: () => number): number => a + (b - a) * rnd()
+export const inRect = (r: Rect, p: Pt): boolean => p.x >= r.x && p.x < r.x + r.w && p.y > r.y && p.y <= r.y + r.h
+const near = (a: Pt, b: Pt, dx: number, dy: number): boolean => Math.abs(a.x - b.x) <= dx && Math.abs(a.y - b.y) <= dy
 
-export const exhibitAt = (px: number): Exhibit | undefined =>
-  MAP.exhibits.find((e) => Math.abs(e.x - px) <= TUNE.reach)
+export const exhibitAt = (level: Level, p: Pt): Exhibit | undefined =>
+  level.exhibits.find((e) => near(e, p, TUNE.reach, 4))
+
+/** The guard whose light covers `p`, preferring one that's watching, then warning. */
+export function guardOver(s: State, level: Level, p: Pt): { def: GuardDef; g: Guard } | undefined {
+  const here = level.guards.map((def, i) => ({ def, g: s.guards[i] })).filter(({ def }) => inRect(def.zone, p))
+  const rank = { watch: 0, warn: 1, away: 2 }
+  return here.sort((a, b) => rank[a.g.phase] - rank[b.g.phase])[0]
+}
 
 export function topFace(expr: Record<Face, number>): Face | null {
   const [face, score] = (Object.entries(expr) as [Face, number][]).sort((a, b) => b[1] - a[1])[0]
   return score >= TUNE.exprThreshold ? face : null
 }
 
+function tickGuard(g: Guard, dt: number, rnd: () => number): void {
+  g.phaseLeft -= dt
+  if (g.phase === 'watch') g.watchT += dt
+  if (g.phaseLeft > 0) return
+  if (g.phase === 'away') { g.phase = 'warn'; g.phaseLeft = TUNE.warn }
+  else if (g.phase === 'warn') { g.phase = 'watch'; g.phaseLeft = rand(TUNE.watch, rnd); g.watchT = 0; g.doubled = false }
+  else { g.phase = 'away'; g.phaseLeft = rand(TUNE.away, rnd) }
+}
+
 /** Advance one tick. Mutates `s`, returns what happened (for HUD labels). */
-export function step(s: State, inp: Input, dt: number, rnd = Math.random): Event[] {
+export function step(s: State, level: Level, inp: Input, dt: number, rnd = Math.random): Event[] {
   const ev: Event[] = []
   if (s.over) return ev
-  // Fairness: losing the face during a watch pauses everything and never counts against you.
-  s.paused = s.phase === 'watch' && !inp.faceOk
+  const watcher = guardOver(s, level, inp)
+  const lit = watcher?.g.phase === 'watch' ? watcher : undefined
+  // Fairness: losing the face while lit pauses everything and never counts against you.
+  s.paused = !!lit && !inp.faceOk
   if (s.paused) return ev
 
   s.time += dt
   if (inp.blink) s.dry = 0
-  s.px = Math.min(MAP.width - 80, Math.max(20, s.px + inp.dir * TUNE.speed * dt))
-  if (!s.loot && s.px >= MAP.paintingX - TUNE.reach) { s.loot = true; ev.push('loot') }
-  if (s.loot && s.px <= MAP.exitX + TUNE.reach) { s.over = 'escaped'; return ev }
+  const wasWatching = s.guards.map((g) => g.phase === 'watch')
+  s.guards.forEach((g) => tickGuard(g, dt, rnd))
+  if (s.sus >= 85 && s.guards.some((g, i) => wasWatching[i] && g.phase === 'away')) ev.push('phew')
 
-  s.phaseLeft -= dt
-  if (s.phase === 'away' && s.phaseLeft <= 0) { s.phase = 'warn'; s.phaseLeft = TUNE.warn }
-  else if (s.phase === 'warn' && s.phaseLeft <= 0) {
-    s.phase = 'watch'; s.phaseLeft = rand(TUNE.watch, rnd); s.watchT = 0; s.doubled = false
-  } else if (s.phase === 'watch' && s.phaseLeft <= 0) {
-    s.phase = 'away'; s.phaseLeft = rand(TUNE.away, rnd)
-    if (s.sus >= 85) ev.push('phew')
+  if (!s.loot && near(level.painting, inp, 16, 48)) { s.loot = true; ev.push('loot') }
+  if (s.loot && near(level.exit, inp, TUNE.reach, 8)) { s.over = 'escaped'; return ev }
+  for (const c of level.checkpoints) {
+    if (near(c, inp, 12, 8) && (c.x !== s.checkpoint.x || c.y !== s.checkpoint.y || s.loot !== s.checkpoint.loot)) {
+      s.checkpoint = { ...c, loot: s.loot }; ev.push('checkpoint')
+    }
   }
 
-  if (s.phase === 'watch') {
-    s.watchT += dt
-    const ex = exhibitAt(s.px)
-    if (inp.dir !== 0 || !ex) return caught(s, ex ? 'You moved in the light' : 'Caught in the open, off any exhibit'), ev
+  if (lit) {
+    const ex = exhibitAt(level, inp), g = lit.g
+    if (inp.moving || !ex) return caught(s, ex ? 'You moved in the light' : 'Caught in the open, off any exhibit'), ev
     const bump = (n: number, why: string, e: Event): void => { s.sus = Math.min(100, s.sus + n); s.reason = why; ev.push(e) }
     if (inp.blink) { s.blinks++; bump(TUNE.blink, 'You blinked', 'blink') }
     if (inp.headMoved) bump(TUNE.head, 'You moved your head', 'head')
     if (inp.talkStarted) bump(TUNE.talk, 'You talked', 'talk')
-    if (s.watchT > TUNE.grace && inp.face !== ex.face) {
-      bump(TUNE.wrongFacePerSec * dt, `Wrong face: ${ex.name} needs a ${FACE_WORD[ex.face]}`, 'wrongFace')
+    if (g.watchT > TUNE.grace && inp.face !== ex.face) {
+      bump(TUNE.wrongFacePerSec * dt, `Wrong face: the ${EXHIBIT_NAME[ex.kind][ex.face]} needs a ${FACE_WORD[ex.face]}`, 'wrongFace')
     }
     s.dry += TUNE.dryPerSec * dt
     if (s.dry >= 100) { s.dry = 0; s.blinks++; bump(TUNE.blink, 'Your eyes gave in and blinked', 'autoBlink') }
-    if (!s.doubled && s.sus >= TUNE.doubleTakeAt) { s.doubled = true; s.phaseLeft += TUNE.doubleTake; ev.push('doubleTake') }
+    if (!g.doubled && s.sus >= TUNE.doubleTakeAt) { g.doubled = true; g.phaseLeft += TUNE.doubleTake; ev.push('doubleTake') }
     if (s.sus >= 100) caught(s, s.reason)
   } else {
     s.dry = Math.max(0, s.dry - TUNE.dryRecoverPerSec * dt)
-    if (s.phase === 'away') s.sus = Math.max(0, s.sus - TUNE.drainPerSec * dt)
+    if (!watcher || watcher.g.phase === 'away') s.sus = Math.max(0, s.sus - TUNE.drainPerSec * dt)
   }
   s.peak = Math.max(s.peak, s.sus)
   return ev
 }
 
-function caught(s: State, why: string): void { s.over = 'caught'; s.reason = why }
+function caught(s: State, why: string): void { s.over = 'caught'; s.reason = why; s.catches++ }
+
+/** Back to the last checkpoint after being caught: fresh guards, calm meters. */
+export function respawn(s: State, level: Level, rnd = Math.random): Pt {
+  Object.assign(s, { guards: level.guards.map(() => newGuard(rnd)), loot: s.checkpoint.loot, sus: 0, dry: 0, over: null, reason: '', paused: false })
+  return s.checkpoint
+}
+
+/** Read a Level from the Tiled JSON written by tools/build-map.mjs (or edited in Tiled). */
+export function levelFromTiled(map: { layers: { name: string; objects?: TiledObject[] }[] }): Level {
+  const objs = map.layers.find((l) => l.name === 'objects')!.objects!
+  const prop = (o: TiledObject, k: string) => o.properties?.find((p) => p.name === k)?.value as never
+  const pt = (o: TiledObject): Pt => ({ x: o.x, y: o.y })
+  const one = (t: string) => pt(objs.find((o) => o.type === t)!)
+  return {
+    spawn: one('spawn'), exit: one('exit'), painting: one('painting'),
+    checkpoints: objs.filter((o) => o.type === 'checkpoint').map(pt),
+    exhibits: objs.filter((o) => o.type === 'exhibit').map((o) => ({ ...pt(o), kind: prop(o, 'kind'), face: prop(o, 'face') })),
+    guards: objs.filter((o) => o.type === 'guard').map((o) => ({
+      ...pt(o), facing: prop(o, 'facing'), zone: { x: prop(o, 'zx'), y: prop(o, 'zy'), w: prop(o, 'zw'), h: prop(o, 'zh') }
+    }))
+  }
+}
+interface TiledObject { type: string; x: number; y: number; properties?: { name: string; value: unknown }[] }

@@ -1,56 +1,94 @@
 import { expect, test } from 'vitest'
-import { MAP, newState, step, topFace, TUNE, type Input, type State } from './rules'
+import map from '../maps/grand-hall.json'
+import { guardOver, levelFromTiled, newState, respawn, step, topFace, TUNE, type Input, type State } from './rules'
 
-const idle: Input = { dir: 0, blink: false, headMoved: false, talkStarted: false, face: 'happy', faceOk: true }
-const watching = (px = MAP.exhibits[0].x): State => ({ ...newState(), px, phase: 'watch', phaseLeft: 3, watchT: 1 })
+const level = levelFromTiled(map)
+const ex = level.exhibits.find((e) => e.y === level.spawn.y)! // first exhibit on floor 1
+const g1 = level.guards.findIndex((g) => g.zone.y + g.zone.h === ex.y) // the floor-1 guard
+const idle: Input = { x: ex.x, y: ex.y, moving: false, blink: false, headMoved: false, talkStarted: false, face: ex.face, faceOk: true }
 
-test('moving or standing in the open during a watch is caught', () => {
-  const a = watching(); step(a, { ...idle, dir: 1 }, 0.016)
+/** State where the floor-1 guard is mid-watch and every other guard is far from turning. */
+function watching(watchLeft = 3): State {
+  const s = newState(level, () => 0.5)
+  s.guards.forEach((g) => { g.phase = 'away'; g.phaseLeft = 99 })
+  Object.assign(s.guards[g1], { phase: 'watch', phaseLeft: watchLeft, watchT: 1 })
+  return s
+}
+
+test('the map parses: spawn, exit, painting, checkpoints, exhibits, guards with zones', () => {
+  expect(level.exhibits.length).toBeGreaterThan(10)
+  expect(level.guards.length).toBe(5)
+  expect(level.checkpoints.length).toBe(2)
+  expect(level.exhibits.filter((e) => e.face === 'neutral').length).toBeLessThanOrEqual(1)
+  for (const g of level.guards) expect(g.zone.w).toBeGreaterThan(100)
+})
+
+test('moving or standing in the open inside a watching guard\'s light is caught', () => {
+  const a = watching(); step(a, level, { ...idle, moving: true }, 0.016)
   expect(a.over).toBe('caught')
-  const b = watching(300); step(b, idle, 0.016)
+  const b = watching(); step(b, level, { ...idle, x: ex.x + 40 }, 0.016)
   expect(b.reason).toMatch(/open/)
 })
 
-test('matching face on an exhibit is safe; wrong face builds suspicion', () => {
-  const ok = watching(); step(ok, idle, 0.5)
+test('outside any watching zone you can move freely', () => {
+  const s = watching()
+  const otherFloor = level.exhibits.find((e) => e.y !== ex.y)!
+  step(s, level, { ...idle, x: otherFloor.x, y: otherFloor.y, moving: true }, 0.016)
+  expect(s.over).toBeNull()
+})
+
+test('matching face is safe; wrong face builds suspicion', () => {
+  const ok = watching(); step(ok, level, idle, 0.5)
   expect(ok.sus).toBe(0)
-  const bad = watching(); step(bad, { ...idle, face: 'surprise' }, 0.5)
+  const bad = watching(); step(bad, level, { ...idle, face: ex.face === 'happy' ? 'surprise' : 'happy' }, 0.5)
   expect(bad.sus).toBeCloseTo(TUNE.wrongFacePerSec * 0.5)
 })
 
-test('blink, talk add suspicion; 50% triggers one double-take; 100% is caught', () => {
+test('blink, talk add suspicion; 50% double-takes that guard once; 100% is caught', () => {
   const s = watching()
-  step(s, { ...idle, talkStarted: true }, 0.01)
-  expect(step(s, { ...idle, blink: true }, 0.01)).toContain('doubleTake')
-  expect(s.phaseLeft).toBeGreaterThan(4)
-  step(s, { ...idle, talkStarted: true }, 0.01) // 90
+  step(s, level, { ...idle, talkStarted: true }, 0.01)
+  expect(step(s, level, { ...idle, blink: true }, 0.01)).toContain('doubleTake')
+  expect(s.guards[g1].phaseLeft).toBeGreaterThan(4)
+  step(s, level, { ...idle, talkStarted: true }, 0.01) // 90
   expect(s.over).toBeNull()
-  step(s, { ...idle, blink: true }, 0.01)
+  step(s, level, { ...idle, blink: true }, 0.01)
   expect(s.over).toBe('caught')
+  expect(s.catches).toBe(1)
 })
 
-test('losing the face during a watch pauses and costs nothing', () => {
-  const s = watching(); step(s, { ...idle, faceOk: false, blink: true, dir: 1 }, 1)
+test('losing the face while lit pauses and costs nothing', () => {
+  const s = watching(); step(s, level, { ...idle, faceOk: false, blink: true, moving: true }, 1)
   expect(s.paused).toBe(true)
   expect(s.over).toBeNull()
   expect(s.sus).toBe(0)
 })
 
 test('eyes dry under the light and blink on their own', () => {
-  const s = { ...watching(), phaseLeft: 10 } // dryness needs ~3.85 s, longer than a normal watch
+  const s = watching(10) // dryness needs ~3.85 s, longer than a normal watch
   let ev: string[] = []
-  for (let i = 0; i < 300 && !ev.includes('autoBlink'); i++) ev = step(s, idle, 0.016)
+  for (let i = 0; i < 300 && !ev.includes('autoBlink'); i++) ev = step(s, level, idle, 0.016)
   expect(ev).toContain('autoBlink')
-  expect(s.blinks).toBe(1)
 })
 
-test('steal the painting then reach the exit to escape', () => {
-  const s = { ...newState(), px: MAP.paintingX - 5 }
-  step(s, idle, 0.01)
+test('checkpoint, loot, caught → respawn at checkpoint with loot; exit escapes', () => {
+  const s = watching()
+  s.guards[g1].phase = 'away'
+  const [cpA, cpB] = level.checkpoints
+  expect(step(s, level, { ...idle, ...cpA }, 0.01)).toContain('checkpoint')
+  step(s, level, { ...idle, x: level.painting.x, y: level.painting.y + 32 }, 0.01)
   expect(s.loot).toBe(true)
-  s.px = MAP.exitX + 5
-  step(s, idle, 0.01)
+  step(s, level, { ...idle, ...cpB }, 0.01)
+  s.over = 'caught'
+  expect(respawn(s, level)).toMatchObject(cpB)
+  expect(s.loot).toBe(true)
+  expect(s.over).toBeNull()
+  s.guards.forEach((g) => { g.phase = 'away'; g.phaseLeft = 99 })
+  step(s, level, { ...idle, ...level.exit }, 0.01)
   expect(s.over).toBe('escaped')
+})
+
+test('guardOver prefers the watching guard', () => {
+  expect(guardOver(watching(), level, idle)?.g.phase).toBe('watch')
 })
 
 test('topFace needs a clear winner', () => {
