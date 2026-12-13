@@ -6,7 +6,8 @@ class BootScene extends Phaser.Scene {
   }
 }
 
-new Phaser.Game({
+if (location.hash === '#probe') import('./probe')
+else new Phaser.Game({
   type: Phaser.AUTO,
   width: 480,
   height: 270,

@@ -1,3 +1,3 @@
 interface ImportMetaEnv {
-  readonly MAIN_VITE_PRESAGE_API_KEY?: string
+  readonly RENDERER_VITE_PRESAGE_API_KEY?: string
 }
