@@ -22,14 +22,16 @@ export const sim: Signals = {
   expression: { happy: 0, neutral: 100, surprise: 0 }
 }
 
-// B blink · H head · T talk · 1 neutral 2 smile 3 scream · V toggle "face lost"
+// B blink · H head · T talk · 1 neutral 2 smile 3 scream · hold V = "face lost"
+addEventListener('keyup', (e) => { if (e.key.toLowerCase() === 'v') sim.validationCode = 0 })
+addEventListener('blur', () => { sim.validationCode = 0 })
 addEventListener('keydown', (e) => {
   if (e.repeat) return
   const k = e.key.toLowerCase()
   if (k === 'b') sim.blinkCount++
   if (k === 'h') headUntil = performance.now() + 400
   if (k === 't') talkUntil = performance.now() + 600
-  if (k === 'v') sim.validationCode = sim.validationCode ? 0 : 1
+  if (k === 'v') sim.validationCode = 1
   const f = EXPR[k]
   if (f) sim.expression = { happy: 0, neutral: 0, surprise: 0, [f]: 100 }
 })
