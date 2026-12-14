@@ -58,66 +58,71 @@ export class Title extends Phaser.Scene {
       { label: 'Settings', action: () => { this.scene.pause(); this.scene.launch('Settings', { from: 'Title' }) } },
       { label: 'Quit', action: () => window.close() }
     ], uiText(3))
-    // Consent row: a checkbox that unlocks Solo, plus a ▸ Details disclosure (privacy + credits) that opens underneath.
+    // One disclosure row (like HTML <details>): ▸ opens the privacy notice + credits underneath; the agree
+    // checkbox sits at the end of the notice, so you can't tick it without opening it. Solo is locked until ticked.
     let agreed = !!this.registry.get('camera-consent')
     let open = false
     const notice = this.add.graphics()
-    const box = this.add.graphics()
-    const agreeText = this.add.text(52, 191, 'I agree to use my camera for this game  (C)', uiText(3)).setOrigin(0, 0.5)
-    const arrow = this.add.triangle(372, 191, 0, 0, 0, 8, 5, 4, PAL.gold3).setOrigin(0.5)
-    const detailsText = this.add.text(380, 191, 'Details  (P)', uiText(3, PAL.gold3)).setOrigin(0, 0.5)
+    const arrow = this.add.triangle(41, 191, 0, 0, 0, 8, 5, 4, PAL.gold3).setOrigin(0.5)
+    const header = this.add.text(50, 191, 'Privacy & consent  (P)', uiText(3, PAL.gold3)).setOrigin(0, 0.5)
+    const status = this.add.text(446, 191, '', uiText(2)).setOrigin(1, 0.5)
     const column = (x: number, title: string, lines: string[]) => [
       this.add.text(x, 203, title, uiText(2, PAL.gold3)),
       this.add.text(x, 214, lines.map((line) => `- ${line}`), { ...uiText(2), lineSpacing: 1 })
     ]
+    const box = this.add.graphics()
+    const agreeText = this.add.text(52, 251, "I've read this and agree  (C)", uiText(2)).setOrigin(0, 0.5)
     const details = [
       ...column(38, 'Privacy', [
-        'Your face is read on this computer only',
-        'No video or photo is saved or sent',
-        'The Caught Cam stays in memory only',
-        'Back to title: camera off, face wiped'
+        'This game uses your laptop camera',
+        'Everything runs on this computer',
+        'Nothing is recorded, saved or sent'
       ]),
       ...column(250, 'Credits', [
         'Face tracking: Presage SmartSpectra',
         'Art: ansimuz, rubberduck',
         'Font: m5x7 by Daniel Linssen',
         'Sound: Kenney, Fantozzi, SubspaceAudio'
-      ])
+      ]),
+      box, agreeText
     ]
     const drawBox = (flash = false) => {
-      box.clear().fillStyle(PAL.night0).fillRect(38, 186, 9, 9)
-        .lineStyle(1, flash ? PAL.red2 : PAL.gold2).strokeRect(38.5, 186.5, 8, 8)
-      if (agreed) box.fillStyle(PAL.gold3).fillRect(40, 190, 1, 2).fillRect(41, 191, 1, 2).fillRect(42, 192, 1, 1)
-        .fillRect(43, 191, 1, 1).fillRect(44, 189, 1, 2).fillRect(45, 188, 1, 1)
+      box.clear().fillStyle(PAL.night0).fillRect(38, 247, 9, 9)
+        .lineStyle(1, flash ? PAL.red2 : PAL.gold2).strokeRect(38.5, 247.5, 8, 8)
+      if (agreed) box.fillStyle(PAL.gold3).fillRect(40, 251, 1, 2).fillRect(41, 252, 1, 2).fillRect(42, 253, 1, 1)
+        .fillRect(43, 252, 1, 1).fillRect(44, 250, 1, 2).fillRect(45, 249, 1, 1)
       agreeText.setColor(hex(agreed ? PAL.gold3 : PAL.marble4))
-      menu.setTag(0, agreed ? '' : 'Agree below first')
-    }
-    const flashBox = () => {
-      drawBox(true)
-      this.tweens.add({ targets: agreeText, x: 55, duration: 50, yoyo: true, repeat: 2, onComplete: () => drawBox() })
-    }
-    const agree = () => {
-      agreed = !agreed
-      this.registry.set('camera-consent', agreed)
-      playSound(this, 'ui', 0.22)
-      drawBox()
+      status.setText(agreed ? 'Agreed' : 'Read before you play').setColor(hex(agreed ? PAL.gold3 : PAL.moon1))
+      menu.setTag(0, agreed ? '' : 'Read privacy first')
     }
     const toggle = (show = !open) => {
       open = show
       notice.clear()
       drawMuseumFrame(notice, 26, 178, 428, open ? 86 : 26)
       arrow.setAngle(open ? 90 : 0)
-      for (const text of details) {
-        text.setVisible(open).setAlpha(0)
-        if (open) this.tweens.add({ targets: text, alpha: 1, duration: 160 })
+      for (const item of details) {
+        item.setVisible(open).setAlpha(0)
+        if (open) this.tweens.add({ targets: item, alpha: 1, duration: 160 })
       }
+    }
+    const agree = () => {
+      if (!open) return toggle(true)
+      agreed = !agreed
+      this.registry.set('camera-consent', agreed)
+      playSound(this, 'ui', 0.22)
+      drawBox()
+    }
+    const flashBox = () => {
+      toggle(true)
+      drawBox(true)
+      this.tweens.add({ targets: agreeText, x: 55, duration: 50, yoyo: true, repeat: 2, onComplete: () => drawBox() })
     }
     toggle(false)
     drawBox()
     agreeText.setInteractive({ useHandCursor: true }).on('pointerdown', agree)
-    box.setInteractive({ hitArea: new Phaser.Geom.Rectangle(36, 184, 13, 13), hitAreaCallback: Phaser.Geom.Rectangle.Contains, useHandCursor: true })
+    box.setInteractive({ hitArea: new Phaser.Geom.Rectangle(36, 245, 13, 13), hitAreaCallback: Phaser.Geom.Rectangle.Contains, useHandCursor: true })
       .on('pointerdown', agree)
-    for (const target of [arrow, detailsText]) target.setInteractive({ useHandCursor: true }).on('pointerdown', () => toggle())
+    for (const target of [arrow, header, status]) target.setInteractive({ useHandCursor: true }).on('pointerdown', () => toggle())
 
     for (const item of this.children.getChildren().slice(uiStart)) {
       (item as Phaser.GameObjects.Image).setScrollFactor(0).setDepth(Math.max(12, (item as Phaser.GameObjects.Image).depth))
