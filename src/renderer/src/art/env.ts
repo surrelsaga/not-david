@@ -325,7 +325,7 @@ export class MuseumLighting {
     })
   }
 
-  draw(camera: Phaser.Cameras.Scene2D.Camera, state: State, level: Level, passed?: ReadonlySet<number>): void {
+  draw(camera: Phaser.Cameras.Scene2D.Camera, state: State, level: Level): void {
     // PRE_RENDER runs after Phaser updates follow scroll. Use exact view edges rather than
     // the camera's rounded worldView, and keep the texture on the world pixel grid.
     const dx = camera.width * camera.originX * (1 - 1 / camera.zoomX)
@@ -347,7 +347,7 @@ export class MuseumLighting {
     if (this.painting && this.showAccent(this.painting, !state.loot)) dirty = true
     for (let i = 0; i < this.checkpoints.length; i++) {
       const c = level.checkpoints[i]
-      const on = passed ? passed.has(i + 1) : c.x === state.checkpoint.x && c.y === state.checkpoint.y
+      const on = c.x === state.checkpoint.x && c.y === state.checkpoint.y
       if (this.showAccent(this.checkpoints[i], on)) dirty = true
     }
     if (!dirty) return
