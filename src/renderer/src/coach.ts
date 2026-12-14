@@ -1,35 +1,56 @@
 import type Phaser from 'phaser'
-import { drawMuseumFrame } from './art/panel'
 import { PAL, hex } from './art/palette'
 
 export type CoachTarget = { x: number; y: number; width: number; height: number }
 export type CoachSide = 'above' | 'below' | 'right'
 
-/** Draw a coach mark in HUD coordinates, with a clear window onto its target. */
+/** Draw a coach mark in HUD coordinates, optionally spotlighting a target. */
 export function coach(
   scene: Phaser.Scene, viewport: { width: number; height: number },
-  text: string, style: Phaser.Types.GameObjects.Text.TextStyle, side: CoachSide
+  text: string, style: Phaser.Types.GameObjects.Text.TextStyle, step?: string
 ) {
   const layer = scene.add.container().setDepth(100)
   const g = scene.add.graphics()
   const copy = scene.add.text(0, 0, text, style)
-  const next = scene.add.text(0, 0, 'SPACE', { ...style, color: hex(PAL.gold3) }).setOrigin(1, 1)
+  const labelStyle = { ...style, color: hex(PAL.gold3) }
+  const next = scene.add.text(0, 0, 'SPACE', labelStyle).setOrigin(1, 0)
+  const tag = step ? scene.add.text(0, 0, step, labelStyle) : undefined
   layer.add([g, copy, next])
-  const w = Math.max(100, Math.ceil(copy.width) + 24)
-  const h = Math.ceil(copy.height + next.height) + 20
+  if (tag) layer.add(tag)
+  const w = Math.ceil(Math.max(64, copy.width + 12, next.width + (tag?.width ?? 0) + 20))
+  const h = Math.ceil(copy.height + next.height) + 8
   const clamp = (n: number, min: number, max: number) => Math.min(max, Math.max(min, n))
   const { width, height } = viewport
 
+  const drawBubble = (x: number, y: number): void => {
+    g.fillStyle(PAL.night3).fillRect(x, y, w, h)
+    g.fillStyle(PAL.night1).fillRect(x + 1, y + 1, w - 2, h - 2)
+    g.fillStyle(PAL.gold2)
+    for (const cornerX of [x, x + w - 2]) {
+      g.fillRect(cornerX, y, 2, 2).fillRect(cornerX, y + h - 2, 2, 2)
+    }
+    const footer = y + h - next.height - 3
+    copy.setPosition(x + 6, y + 3)
+    next.setPosition(x + w - 6, footer)
+    tag?.setPosition(x + 6, footer)
+  }
+
   return {
     destroy: () => layer.destroy(),
-    draw(target: CoachTarget, time: number): void {
+    draw(time: number, target?: CoachTarget, side?: CoachSide): void {
+      g.clear().fillStyle(PAL.night0, 0.74)
+      if (!target) {
+        g.fillRect(0, 0, width, height)
+        drawBubble(Math.round((width - w) / 2), Math.round((height - h) / 2))
+        return
+      }
       const left = clamp(Math.floor(target.x) - 3, 0, width)
       const top = clamp(Math.floor(target.y) - 3, 0, height)
       const right = clamp(Math.ceil(target.x + target.width) + 3, 0, width)
       const bottom = clamp(Math.ceil(target.y + target.height) + 3, 0, height)
       const cx = (left + right) / 2
       const cy = (top + bottom) / 2
-      const gap = 10
+      const gap = 6
       const toRight = right + gap + w <= width - 6
       const beside = side === 'right' && (toRight || left - gap - w >= 6)
       const above = side === 'above' ? top > h + gap + 5 : bottom + gap + h > height - 5
@@ -38,25 +59,21 @@ export function coach(
       const y = beside ? clamp(Math.round(cy - h / 2), 6, height - h - 6)
         : above ? top - gap - h : bottom + gap
 
-      g.clear().fillStyle(PAL.night0, 0.74)
-        .fillRect(0, 0, width, top).fillRect(0, bottom, width, height - bottom)
+      g.fillRect(0, 0, width, top).fillRect(0, bottom, width, height - bottom)
         .fillRect(0, top, left, bottom - top).fillRect(right, top, width - right, bottom - top)
       const alpha = 0.78 + Math.sin(time / 145) * 0.22
       g.lineStyle(1, PAL.gold3, alpha).strokeRect(left + 0.5, top + 0.5, right - left - 1, bottom - top - 1)
-      drawMuseumFrame(g, x, y, w, h)
+      drawBubble(x, y)
       g.fillStyle(PAL.gold2)
       if (beside) {
         const base = toRight ? x : x + w
-        const center = clamp(cy, y + 12, y + h - 12)
-        g.fillTriangle(base, center - 6, base, center + 6, toRight ? right + 1 : left - 1, cy)
+        const center = clamp(cy, y + 6, y + h - 6)
+        g.fillTriangle(base, center - 3, base, center + 3, toRight ? right + 1 : left - 1, cy)
       } else {
         const base = above ? y + h : y
-        const center = clamp(cx, x + 12, x + w - 12)
-        g.fillTriangle(center - 6, base, center + 6, base, cx, above ? top - 1 : bottom + 1)
+        const center = clamp(cx, x + 6, x + w - 6)
+        g.fillTriangle(center - 3, base, center + 3, base, cx, above ? top - 1 : bottom + 1)
       }
-      g.fillStyle(PAL.gold3).fillTriangle(x + w - 14, y + h - 15, x + w - 14, y + h - 9, x + w - 9, y + h - 12)
-      copy.setPosition(x + 12, y + 7)
-      next.setPosition(x + w - 18, y + h - 6)
     }
   }
 }

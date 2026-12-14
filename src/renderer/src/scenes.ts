@@ -66,6 +66,8 @@ type Keys = Record<'left' | 'right' | 'up' | 'down' | 'a' | 'd' | 'w' | 's' | 's
 type Popup = { view: Phaser.GameObjects.Container; start: number; offset: number }
 type Footsteps = { next: number; variant: number }
 const coachCopy = {
+  intro: 'Welcome, thief!\nA quick tour before you start.',
+  controls: usingCamera ? 'Your controls.\nThey fade after your first move.' : 'Your controls.\nThey stay here while you play.',
   eyes: 'Your eyes dry out in the light.\nFull bar = you blink.',
   suspicion: "Guard suspicion.\nFull bar = you're caught.",
   guard: "What this guard checks.\nDon't do it while the light is on you.",
@@ -73,7 +75,10 @@ const coachCopy = {
   stand: "You're in position.\nStand still and become art."
 }
 type CoachId = keyof typeof coachCopy
-type CoachMark = { id: CoachId; target: CoachTarget; side: CoachSide; world?: true }
+type CoachMark = { id: CoachId; step?: string; anchor?: CoachAnchor }
+type CoachAnchor =
+  | { target: 'controls'; side: 'above' }
+  | { target: CoachTarget; side: CoachSide; world?: true }
 
 export class Heist extends Phaser.Scene {
   s!: State
@@ -230,8 +235,10 @@ export class Heist extends Phaser.Scene {
     this.scene.launch('Hud')
     this.feet = { x: this.player.x, y: this.player.y + 12 }
     this.drawActors(0)
-    this.offerCoach('eyes', { x: 8, y: 8, width: 71, height: 12 }, 'below')
-    this.offerCoach('suspicion', { x: W - 98, y: 8, width: 90, height: 12 }, 'below')
+    this.offerCoach('intro')
+    this.offerCoach('controls', { target: 'controls', side: 'above' }, '1/3')
+    this.offerCoach('eyes', { target: { x: 8, y: 8, width: 71, height: 12 }, side: 'below' }, '2/3')
+    this.offerCoach('suspicion', { target: { x: W - 98, y: 8, width: 90, height: 12 }, side: 'below' }, '3/3')
     if (import.meta.env.DEV && location.hash.includes('autoplay')) import('./dev/autoplay').then((m) => { this.bot = new m.Bot() })
   }
 
@@ -374,14 +381,14 @@ export class Heist extends Phaser.Scene {
     this.scene.restart({ map: 'hall' })
   }
 
-  private offerCoach(id: CoachId, target: CoachTarget, side: CoachSide, world?: true): void {
+  private offerCoach(id: CoachId, anchor?: CoachAnchor, step?: string): void {
     if (!this.isTutorial || this.registry.get(`coach-seen-${id}`)) return
     this.registry.set(`coach-seen-${id}`, true)
     if (!this.activeCoach) {
       this.physics.world.pause()
       this.anims.pauseAll()
     }
-    this.coachQueue.push({ id, target, side, world })
+    this.coachQueue.push({ id, anchor, step })
   }
 
   private returnToCheckpoint(): void {
@@ -507,7 +514,7 @@ export class Heist extends Phaser.Scene {
       const matched = topFace(signals.expression) === meterExhibit.face
       view.setVisible(true)
       fill.setSize(Math.round(12 * progress), 3).setFillStyle(matched ? matchGreen : C.gold2)
-      this.offerCoach('face', { x: view.x - 8, y: view.y - 1, width: 22, height: 7 }, 'above', true)
+      this.offerCoach('face', { target: { x: view.x - 8, y: view.y - 1, width: 22, height: 7 }, side: 'above', world: true })
     }
     const movedCaught = s.over === 'caught' && s.reason === MOVED_IN_LIGHT
     const disguise = !movedCaught && !moving && body.blocked.down ? ex : undefined
@@ -521,7 +528,7 @@ export class Heist extends Phaser.Scene {
       if (statue) {
         this.exhibitCue.fillStyle(C.gold2, 0.22).fillRect(left, top, w, h)
         this.exhibitCue.fillStyle(C.gold3, 0.9).fillRect(left + 1, top, w - 2, 1)
-        this.offerCoach('stand', { x: left, y: top, width: w, height: h }, 'right', true)
+        this.offerCoach('stand', { target: { x: left, y: top, width: w, height: h }, side: 'right', world: true })
       }
       this.exhibitCue.lineStyle(1, C.gold3, 0.95).strokeRect(left - 0.5, top - 0.5, w + 1, h + 1)
     }
@@ -554,6 +561,7 @@ export class Heist extends Phaser.Scene {
       if (checks.length) {
         const width = checks.length * 12 + 4
         this.hint.setPosition(x, crown - 20).setVisible(true)
+        this.nameTag.setVisible(false)
         this.tutorialHintBacking.setSize(width, 14)
         this.tutorialHintIcons.forEach((image, i) => {
           const check = checks[i]
@@ -561,7 +569,7 @@ export class Heist extends Phaser.Scene {
           if (check) image.setX((i - (checks.length - 1) / 2) * 12)
             .setTexture(check === 'blink' ? blinkTexture : artKey('icon', lessonIcons[check]))
         })
-        this.offerCoach('guard', { x: x - width / 2, y: this.hint.y - 7, width, height: 20 }, 'right', true)
+        this.offerCoach('guard', { target: { x: x - width / 2, y: this.hint.y - 7, width, height: 20 }, side: 'right', world: true })
       }
     }
     for (const [icon, { view, start, offset }] of this.popups) {
@@ -609,8 +617,8 @@ export class Hud extends Phaser.Scene {
       ...textStyle(3), align: 'center', backgroundColor: '#0e0b1a', wordWrap: { width: W - 32 }
     }).setOrigin(0.5).setPadding(8).setVisible(false)
     this.controls = this.add.text(W / 2, H - 3,
-      'A/D move   Space jump   W/S ladder   M mute' +
-      (usingCamera ? '' : '\nB blink   H head   T talk   1 blank   2 smile   3 scream   Hold V lose face'), {
+      'Move  A D / Left Right    Jump  Space / W / Up    Climb  W S / Up Down    Sound on/off  M' +
+      (usingCamera ? '' : '\nBlink  B    Turn head  H    Talk  T    Blank  1    Smile  2    Scream  3    Lose face  Hold V'), {
         ...smallText, align: 'center', color: '#9ec0e8', backgroundColor: '#0e0b1a'
       }).setOrigin(0.5, 1).setPadding(4, 2)
     const heist = this.scene.get('Heist') as Heist
@@ -620,19 +628,27 @@ export class Hud extends Phaser.Scene {
       if (mark !== heist.activeCoach) {
         overlay?.destroy()
         mark = heist.activeCoach
-        overlay = mark && coach(this, { width: W, height: H }, coachCopy[mark.id], smallText, mark.side)
+        overlay = mark && coach(this, { width: W, height: H }, coachCopy[mark.id], smallText, mark.step)
       }
     }
     const renderCoach = () => {
       if (!mark || !overlay) return
-      const target = mark.target
-      if (mark.world) {
+      const { anchor } = mark
+      const now = this.time.now
+      if (!anchor) {
+        overlay.draw(now)
+      } else if (anchor.target === 'controls') {
+        overlay.draw(now, this.controls.getBounds(), anchor.side)
+      } else if (anchor.world) {
+        const { target } = anchor
         const camera = heist.cameras.main
         const zoom = camera.zoom / SCALE
-        overlay.draw({ x: W / 2 + (target.x - camera.midPoint.x) * zoom,
+        overlay.draw(now, { x: W / 2 + (target.x - camera.midPoint.x) * zoom,
           y: H / 2 + (target.y - camera.midPoint.y) * zoom,
-          width: target.width * zoom, height: target.height * zoom }, this.time.now)
-      } else overlay.draw(target, this.time.now)
+          width: target.width * zoom, height: target.height * zoom }, anchor.side)
+      } else {
+        overlay.draw(now, anchor.target, anchor.side)
+      }
     }
     // Update after the world camera has followed the player and rendered its zoom.
     const camera = this.cameras.main
