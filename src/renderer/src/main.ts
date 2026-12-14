@@ -6,6 +6,7 @@ else {
   const { Fitting } = await import('./fitting')
   const { Scan } = await import('./scan')
   const { startSignals } = await import('./signals')
+  await (await import('./art/font')).loadFont()
   startSignals()
   new Phaser.Game({
     type: Phaser.AUTO,
