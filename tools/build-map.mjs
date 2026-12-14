@@ -6,7 +6,7 @@
 //   W  window         L  sconce            B  banner   *  chandelier (all decor)
 //   S  spawn          E  exit           P  painting         C  checkpoint
 //   <  guard looking left               >  guard looking right
-//   b  left-facing blink guard   t  left-facing talk guard
+//   b  left-facing blink guard   t  left-facing talk guard   g  left-facing movement-only guard
 //   a  statue, neutral   s  statue, smile   x  statue, scream
 //   U  empty display plinth   r  velvet rope
 //   c  checkpoint lantern on a divider column
@@ -26,7 +26,7 @@ const layer = (name, gids) => ({
   data: rows.flatMap((r) => [...r].map((c) => (gids[c] ?? 0)))
 })
 
-const CHECKS = { b: 'blink', t: 'talk' }
+const CHECKS = { b: 'blink', t: 'talk', g: '' }
 const EXHIBIT = { a: ['statue', 'neutral'], s: ['statue', 'happy'], x: ['statue', 'surprise'], p: ['portrait', 'happy'], n: ['portrait', 'neutral'], q: ['portrait', 'surprise'] }
 const props = (o) => Object.entries(o).map(([name, value]) => ({ name, type: typeof value === 'number' ? 'int' : 'string', value }))
 const objects = []
@@ -51,10 +51,10 @@ rows.forEach((row, r) => [...row].forEach((ch, c) => {
   else if (ch === 'E') add('exit', c, r)
   else if (ch === 'P') add('painting', c, r)
   else if (ch === 'C' || ch === 'c') add('checkpoint', c, r)
-  else if (ch === '<' || ch === '>' || CHECKS[ch]) {
+  else if (ch === '<' || ch === '>' || ch in CHECKS) {
     const dir = ch === '>' ? 1 : -1
     const checks = CHECKS[ch]
-    add('guard', c, r, { facing: dir, ...zone(c, r, dir), ...(checks ? { checks } : {}) })
+    add('guard', c, r, { facing: dir, ...zone(c, r, dir), ...(checks !== undefined ? { checks } : {}) })
   }
   else if (EXHIBIT[ch]) add('exhibit', c, r, { kind: EXHIBIT[ch][0], face: EXHIBIT[ch][1] })
 }))

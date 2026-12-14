@@ -3,6 +3,7 @@ import { join } from 'node:path'
 import { bindSmartSpectraIpc } from '@smartspectra/node-sdk/main'
 
 function createWindow(): void {
+  const hash = process.env.PROBE ? 'probe' : (process.env.HASH ?? '') // HASH: dev-only, e.g. spawn=1448,608
   const win = new BrowserWindow({
     width: 1440,
     height: 810, // 3x the 480x270 base
@@ -11,7 +12,8 @@ function createWindow(): void {
     webPreferences: {
       preload: require.resolve('@smartspectra/node-sdk/preload'),
       contextIsolation: true,
-      sandbox: true
+      sandbox: true,
+      backgroundThrottling: !hash.includes('autoplay')
     }
   })
   bindSmartSpectraIpc(win)
@@ -26,7 +28,6 @@ function createWindow(): void {
     const [ms, keyCode, dir] = k.split(':')
     setTimeout(() => win.webContents.sendInputEvent({ type: dir === 'up' ? 'keyUp' : 'keyDown', keyCode }), Number(ms))
   }
-  const hash = process.env.PROBE ? 'probe' : (process.env.HASH ?? '') // HASH: dev-only, e.g. spawn=1448,608
   if (process.env.ELECTRON_RENDERER_URL) win.loadURL(`${process.env.ELECTRON_RENDERER_URL}#${hash}`)
   else win.loadFile(join(__dirname, '../renderer/index.html'), { hash })
 }

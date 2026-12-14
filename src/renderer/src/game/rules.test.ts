@@ -28,7 +28,7 @@ test('moving or standing in the open inside a watching guard\'s light is caught'
   const a = watching(); step(a, level, { ...idle, moving: true }, 0.016)
   expect(a.over).toBe('caught')
   const b = watching(); step(b, level, { ...idle, x: ex.x + 40 }, 0.016)
-  expect(b.reason).toMatch(/open/)
+  expect(b.over).toBe('caught')
 })
 
 test('outside any watching zone you can move freely', () => {
@@ -109,7 +109,7 @@ const tutorial = levelFromTiled(tutorialMap)
 
 test('blink-only guard ignores talk, head movement, and wrong faces', () => {
   const s = newState(tutorial)
-  Object.assign(s.guards[0], { phase: 'watch', phaseLeft: 3, watchT: 1 })
+  Object.assign(s.guards[1], { phase: 'watch', phaseLeft: 3, watchT: 1 })
   const input = { ...idle, ...tutorial.exhibits[0], face: 'surprise' as const, talkStarted: true, headMoved: true }
   expect(step(s, tutorial, input, 0.5)).toEqual([])
   expect(s.sus).toBe(0)
@@ -121,7 +121,7 @@ test('blink-only guard ignores talk, head movement, and wrong faces', () => {
 
 test('talk-only guard ignores blinks and does not dry the eyes', () => {
   const s = newState(tutorial)
-  Object.assign(s.guards[1], { phase: 'watch', phaseLeft: 6, watchT: 1 })
+  Object.assign(s.guards[2], { phase: 'watch', phaseLeft: 6, watchT: 1 })
   const input = { ...idle, ...tutorial.exhibits[1], blink: true, face: 'neutral' as const }
   expect(step(s, tutorial, input, 4)).toEqual([])
   expect(s.dry).toBe(0)
@@ -148,20 +148,96 @@ test('the Grand Hall exit still requires the painting and guards apply all check
   }, 0.016)).toEqual(['blink', 'head', 'talk', 'wrongFace', 'doubleTake'])
 })
 
-test('jumping across a tutorial divider saves its checkpoint and starts its guard', () => {
+test('jumping across each tutorial divider saves its checkpoint and starts the next guard', () => {
   const lesson = levelFromTiled(tutorialMap)
   const s = newState(lesson)
   s.guards.forEach((guard) => { guard.phaseLeft = Infinity })
-  const entrance = lesson.checkpoints[0]
-  const airborne = { ...idle, x: entrance.x, y: entrance.y - 48, moving: true }
 
-  step(s, lesson, { ...airborne, x: entrance.x - 1 }, 0.016, undefined, entrance.x - 2)
-  expect(s.checkpoint).toMatchObject(lesson.spawn)
+  lesson.checkpoints.forEach((cp, i) => {
+    const airborne = { ...idle, x: cp.x, y: cp.y - 48, moving: true }
+    step(s, lesson, { ...airborne, x: cp.x - 1 }, 0.016, undefined, cp.x - 2)
+    expect(s.guards[i + 1].phaseLeft).toBe(Infinity)
+
+    step(s, lesson, airborne, 0.016, undefined, cp.x - 1)
+    expect(s.checkpoint).toMatchObject(cp)
+    expect(s.guards[i + 1].phaseLeft).toBe(LESSON_AWAY)
+    if (s.guards[i + 2]) expect(s.guards[i + 2].phaseLeft).toBe(Infinity)
+
+    step(s, lesson, { ...airborne, x: cp.x + 1 }, LESSON_AWAY, undefined, cp.x)
+    expect(s.guards[i + 1].phase).toBe('warn')
+  })
+})
+
+test('tutorial room 1 guard waits for first movement, then runs normal cycles', () => {
+  const s = newState(tutorial)
+  s.guards.forEach((guard) => { guard.phaseLeft = Infinity })
+
+  for (let i = 0; i < 10; i++) {
+    step(s, tutorial, { ...idle, ...tutorial.spawn }, 0.5, () => 0.5, tutorial.spawn.x)
+  }
+  expect(s.guards[0].phase).toBe('away')
   expect(s.guards[0].phaseLeft).toBe(Infinity)
-  step(s, lesson, airborne, 0.016, undefined, entrance.x - 1)
-  expect(s.checkpoint).toMatchObject(entrance)
+  expect(s.over).toBeNull()
+
+  // Moving beyond room 1 does not retroactively arm guard 0.
+  const sRoom2 = newState(tutorial)
+  sRoom2.guards.forEach((guard) => { guard.phaseLeft = Infinity })
+  step(sRoom2, tutorial, { ...idle, x: tutorial.checkpoints[0].x + 20, y: tutorial.spawn.y, moving: true },
+    0.016, () => 0.5, tutorial.checkpoints[0].x + 18)
+  expect(sRoom2.guards[0].phaseLeft).toBe(Infinity)
+
+  step(s, tutorial, { ...idle, x: tutorial.spawn.x + 2, y: tutorial.spawn.y, moving: true },
+    0.016, () => 0.5, tutorial.spawn.x)
   expect(s.guards[0].phaseLeft).toBe(LESSON_AWAY)
   expect(s.guards[1].phaseLeft).toBe(Infinity)
-  step(s, lesson, { ...airborne, x: entrance.x + 1 }, LESSON_AWAY, undefined, entrance.x)
+
+  const alcove = { x: tutorial.guards[0].zone.x + tutorial.guards[0].zone.w + 8, y: tutorial.spawn.y }
+  step(s, tutorial, { ...idle, ...alcove }, LESSON_AWAY, () => 0.5, alcove.x)
   expect(s.guards[0].phase).toBe('warn')
+  step(s, tutorial, { ...idle, ...alcove }, TUNE.warn, () => 0.5, alcove.x)
+  expect(s.guards[0].phase).toBe('watch')
+  step(s, tutorial, { ...idle, ...alcove }, s.guards[0].phaseLeft, () => 0.5, alcove.x)
+  expect(s.guards[0].phase).toBe('away')
+  expect(s.guards[0].phaseLeft).toBeCloseTo((TUNE.away[0] + TUNE.away[1]) / 2)
 })
+
+test('the first tutorial guard checks movement and leaves a walkable shadow before the divider', () => {
+  const s = newState(tutorial)
+  const guard = tutorial.guards[0]
+  expect(guard.checks).toEqual([])
+  Object.assign(s.guards[0], { phase: 'watch', phaseLeft: 3 })
+  const alcove = { x: guard.zone.x + guard.zone.w + 8, y: guard.y }
+  expect(alcove.x).toBeLessThan(tutorial.checkpoints[0].x)
+  step(s, tutorial, { ...idle, ...alcove, moving: true }, 0.016)
+  expect(s.over).toBeNull()
+  step(s, tutorial, { ...idle, ...tutorial.spawn, moving: true }, 0.016)
+  expect(s.over).toBe('caught')
+})
+
+test.each<{ cause: string; input?: Partial<Input>; dry?: number; message: string }>([
+  { cause: 'moved', input: { moving: true }, message: 'You moved.\nStand still while the light is on you.' },
+  { cause: 'off exhibit', input: { x: ex.x + 40 }, message: 'You were seen.\nHide in the dark, or stand on a plinth.' },
+  { cause: 'blink', input: { blink: true }, message: 'You blinked.\nBlink when the guard looks away.' },
+  { cause: 'dry eyes', dry: 100, message: 'Your eyes gave in.\nBlink during the "!" so they\'re fresh.' },
+  { cause: 'head movement', input: { headMoved: true }, message: 'You moved your head.\nKeep your head still, like stone.' },
+  { cause: 'talk', input: { talkStarted: true }, message: "You talked.\nStatues don't talk. Keep your mouth shut." }
+])('caught message for $cause', ({ input, dry, message }) => {
+  const s = watching()
+  s.sus = 99
+  s.dry = dry ?? 0
+  step(s, level, { ...idle, ...input }, 0.05)
+  expect(s.over).toBe('caught')
+  expect(s.reason).toBe(message)
+})
+
+test.each([['happy', 'smile'], ['neutral', 'blank face'], ['surprise', 'scream']] as const)(
+  'wrong-face caught message for %s',
+  (face, word) => {
+    const s = watching()
+    s.sus = 99
+    const fixture = { ...level, exhibits: [{ ...ex, face }] }
+    step(s, fixture, { ...idle, face: null }, 0.05)
+    expect(s.over).toBe('caught')
+    expect(s.reason).toBe(`Wrong face.\nCopy the face on the plaque: a ${word}.`)
+  }
+)

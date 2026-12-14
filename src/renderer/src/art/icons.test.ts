@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { ICONS } from './icons'
+import { blinkIconAt, ICONS } from './icons'
 import { PAL } from './palette'
 import { spriteToRGBA } from './sprites'
 
@@ -22,4 +22,23 @@ describe('HUD and event icons', () => {
       for (const color of colors) expect(Object.values(PAL)).toContain(color)
     })
   }
+
+  it('cycles the blink icon open -> closed -> red cross over 1200 ms', () => {
+    expect(blinkIconAt(0)).toBe('eye')
+    expect(blinkIconAt(599)).toBe('eye')
+    expect(blinkIconAt(600)).toBe('closedEye')
+    expect(blinkIconAt(799)).toBe('closedEye')
+    expect(blinkIconAt(800)).toBe('blinkCross')
+    expect(blinkIconAt(1199)).toBe('blinkCross')
+    expect(blinkIconAt(1200)).toBe('eye')
+  })
+
+  it('draws blinkCross with a full two-stroke red X and drops unused noBlink', () => {
+    expect('noBlink' in ICONS.frames).toBe(false)
+    const cross = ICONS.frames.blinkCross
+    for (let i = 1; i <= 7; i++) {
+      expect(cross[i][i]).toBe('r')
+      expect(cross[i][8 - i]).toBe('r')
+    }
+  })
 })

@@ -20,9 +20,9 @@ export const ICONS = {
       '.........', '.........', '.........', 'wr.....rw',
       '.wr...rw.', '..wwwww..', '..r.r.r..', '.........', '.........'
     ],
-    noBlink: [
-      '.......rr', '......rr.', '..ooorr..', '.owwrrwo.',
-      'owwrrwwwo', '.orrwwwo.', '.rroooo..', 'rr.......', '.........'
+    blinkCross: [
+      '.........', '.r.....r.', '..r...r..', 'w..r.r..w',
+      '.w..r..w.', '..wrwrw..', '..r...r..', '.r.....r.', '.........'
     ],
     suspicion: [
       '.........', '...ggg...', '..g...g..', '.....g...',
@@ -52,3 +52,10 @@ export const ICONS = {
 } as const satisfies SpriteSet
 
 export type Icon = keyof typeof ICONS.frames
+
+export function blinkIconAt(ms: number): Icon {
+  const phase = ms % 1200
+  if (phase < 600) return 'eye'
+  if (phase < 800) return 'closedEye'
+  return 'blinkCross'
+}

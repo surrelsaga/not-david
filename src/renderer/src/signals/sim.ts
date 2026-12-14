@@ -36,6 +36,7 @@ export const sim: Signals = {
 addEventListener('keyup', (e) => { if (e.key.toLowerCase() === 'v') sim.validationCode = 0 })
 addEventListener('blur', () => { sim.validationCode = 0 })
 addEventListener('keydown', (e) => {
+  if (e.target instanceof HTMLInputElement) return
   if (e.repeat) return
   const k = e.key.toLowerCase()
   if (k === 'b') {

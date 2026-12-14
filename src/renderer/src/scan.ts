@@ -7,6 +7,7 @@ import { GUIDE_H, GUIDE_W, PREVIEW_H, PREVIEW_W, ScanFx } from './scan-fx'
 import { H, SCALE, W } from './scenes'
 import { signals } from './signals'
 import { validationMessage } from './signals/messages'
+import { randomThiefName } from './thief-name'
 
 const scanSfxUrl = new URL('./assets/sfx/scan.ogg', import.meta.url).href
 const uiSfxUrl = new URL('./assets/sfx/ui.ogg', import.meta.url).href
@@ -37,10 +38,10 @@ export class Scan extends Phaser.Scene {
   private fx!: ScanFx
   private previewSource: typeof signals.source = null
   private status!: Phaser.GameObjects.Text
-  private nameEntry!: Phaser.GameObjects.Text
+  private nameEntry!: HTMLInputElement
   private plaqueName!: Phaser.GameObjects.Text
   private prompt!: Phaser.GameObjects.Text
-  private name = ''
+  private blurredOnReady = false
   private fitSince: number | null = null
   private seenWaiting = false
   private matchTriggered = false
@@ -65,7 +66,7 @@ export class Scan extends Phaser.Scene {
       return
     }
 
-    this.name = ''
+    this.blurredOnReady = false
     this.fitSince = null
     this.seenWaiting = false
     this.matchTriggered = false
@@ -88,22 +89,35 @@ export class Scan extends Phaser.Scene {
     this.add.text(PORTRAIT_X, 58, 'This is you:', textStyle(3, { color: hex(PAL.marble3) })).setOrigin(0.5)
     updateFace(this.game, 'skin', this.time.now)
     this.add.image(PORTRAIT_X, PORTRAIT_Y, 'face').setDisplaySize(48, 60)
-    this.plaqueName = this.add.text(PORTRAIT_X, 178, 'The Shadow', textStyle(2, { color: hex(PAL.gold3) })).setOrigin(0.5)
+    const randomName = randomThiefName()
+    this.plaqueName = this.add.text(PORTRAIT_X, 178, randomName, textStyle(2, { color: hex(PAL.gold3) })).setOrigin(0.5)
 
     this.status = this.add
       .text(PREVIEW_X, 203, '', textStyle(3, { align: 'center', wordWrap: { width: 224 } }))
       .setOrigin(0.5, 0)
 
     this.add.text(24, 240, 'Thief name:', textStyle(3, { color: hex(PAL.marble4) })).setOrigin(0, 0.5)
-    this.nameEntry = this.add.text(104, 240, '_', textStyle(3, { color: hex(PAL.gold2) })).setOrigin(0, 0.5)
+    this.nameEntry = document.createElement('input')
+    this.nameEntry.type = 'text'
+    this.nameEntry.maxLength = 12
+    this.nameEntry.value = randomName
+    this.nameEntry.setAttribute('aria-label', 'Thief name')
+    this.nameEntry.style.cssText = `width: 120px; height: 18px; padding: 0; border: 0; background: transparent; color: ${hex(PAL.gold2)}; font: ${fontSize(3)} "${FONT}"; outline-color: ${hex(PAL.gold1)}`
+    this.add.dom(164, 240, this.nameEntry)
+    this.nameEntry.addEventListener('input', () => {
+      this.plaqueName.setText(this.nameEntry.value.trim() || 'The Shadow')
+      this.playUiTick()
+    })
     this.prompt = this.add
       .text(242, 240, 'Hold your face in the oval', textStyle(3, { color: hex(PAL.moon1) }))
       .setOrigin(0, 0.5)
 
     const keyboard = this.input.keyboard!
-    keyboard.on('keydown', this.typeName, this)
+    keyboard.on('keydown', this.startOnKey, this)
+    this.input.on('pointerdown', this.blurOnOutsideClick, this)
     this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
-      keyboard.off('keydown', this.typeName, this)
+      keyboard.off('keydown', this.startOnKey, this)
+      this.input.off('pointerdown', this.blurOnOutsideClick, this)
       this.stopScanSound()
       const source = this.previewSource
       source?.remove()
@@ -184,7 +198,11 @@ export class Scan extends Phaser.Scene {
     if (this.status.style.color !== statusColor) this.status.setColor(statusColor)
 
     const canGo = this.canContinue()
-    const prompt = canGo ? 'Enter to continue' : 'Hold your face in the oval'
+    if (canGo && !this.blurredOnReady) {
+      this.blurredOnReady = true
+      this.nameEntry.blur()
+    }
+    const prompt = canGo ? 'SPACE ▸ START' : 'Hold your face in the oval'
     const promptColor = hex(canGo ? (Math.floor(now / 450) % 2 === 0 ? PAL.gold3 : PAL.gold2) : PAL.moon1)
     if (this.prompt.text !== prompt) this.prompt.setText(prompt)
     if (this.prompt.style.color !== promptColor) this.prompt.setColor(promptColor)
@@ -319,24 +337,23 @@ export class Scan extends Phaser.Scene {
     return this.fitSince !== null && this.time.now - this.fitSince >= FIT_HOLD_MS
   }
 
-  private typeName(event: KeyboardEvent): void {
-    const { key } = event
-    if (key === 'Enter' && this.canContinue() && !event.repeat) {
-      return this.continue(this.name.trim() || 'The Shadow')
+  private blurOnOutsideClick(pointer: Phaser.Input.Pointer): void {
+    if (pointer.event.target !== this.nameEntry) this.nameEntry.blur()
+  }
+
+  private startOnKey(event: KeyboardEvent): void {
+    if (event.key === 'Escape' && document.activeElement === this.nameEntry) {
+      this.nameEntry.blur()
+      return
     }
-    const prev = this.name
-    if (key === 'Backspace') this.name = this.name.slice(0, -1)
-    else if (/^[a-zA-Z0-9 ]$/.test(key) && this.name.length < 12 && !event.ctrlKey && !event.metaKey && !event.altKey) {
-      this.name += key
+    const starts = event.key === 'Enter' || (event.key === ' ' && document.activeElement !== this.nameEntry)
+    if (starts && !event.repeat && this.canContinue()) {
+      this.continue(this.nameEntry.value.trim() || 'The Shadow')
     }
-    if (this.name === prev) return
-    this.playUiTick()
-    this.nameEntry.setText(this.name + (this.name.length < 12 ? '_' : ''))
-    const plaque = this.name.trim() || 'The Shadow'
-    if (this.plaqueName.text !== plaque) this.plaqueName.setText(plaque)
   }
 
   private continue(name: string): void {
+    this.nameEntry?.blur()
     this.registry.set('thief', name)
     this.scene.start('Fitting')
   }

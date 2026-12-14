@@ -18,13 +18,9 @@ export const TUNE = {
 }
 
 export const LESSON_AWAY = 2.4
-export const MOVED_IN_LIGHT = 'You moved in the light'
+export const MOVED_IN_LIGHT = 'You moved.\nStand still while the light is on you.'
 
 export const FACE_WORD: Record<Face, string> = { happy: 'smile', neutral: 'blank face', surprise: 'scream' }
-export const EXHIBIT_NAME: Record<Kind, Record<Face, string>> = {
-  statue: { happy: 'Laughing Cherub', neutral: 'Calm Bust', surprise: 'The Howler' },
-  portrait: { happy: 'Smiling Lady', neutral: 'The Duke', surprise: 'The Scream' }
-}
 
 export interface Input extends Pt { // player feet position
   moving: boolean // walking, jumping, falling or climbing
@@ -95,12 +91,19 @@ export function step(s: State, level: Level, inp: Input, dt: number, rnd = Math.
 
   if (level.painting && !s.loot && near(level.painting, inp, 16, 48)) { s.loot = true; ev.push('loot') }
   if ((!level.painting || s.loot) && near(level.exit, inp, TUNE.reach, 8)) { s.over = 'escaped'; return ev }
+  if (tutorialFromX !== undefined && s.guards[0]?.phaseLeft === Infinity
+    && (!level.checkpoints[0] || inp.x < level.checkpoints[0].x)
+    && (inp.moving || inp.x !== tutorialFromX)) {
+    s.guards[0].phaseLeft = LESSON_AWAY
+  }
   for (const [i, c] of level.checkpoints.entries()) {
     if (tutorialFromX !== undefined) {
       // Tutorial rooms are ordered left to right and their checkpoints sit on the divider columns.
       if (tutorialFromX < c.x && inp.x >= c.x) {
         s.checkpoint = { ...c, loot: s.loot }
-        if (s.guards[i].phaseLeft === Infinity) s.guards[i].phaseLeft = LESSON_AWAY
+        // Room 1 arms on first movement. Each divider arms the next room.
+        const guard = s.guards[i + 1]
+        if (guard?.phaseLeft === Infinity) guard.phaseLeft = LESSON_AWAY
       }
     } else if (near(c, inp, 12, 8) && (c.x !== s.checkpoint.x || c.y !== s.checkpoint.y || s.loot !== s.checkpoint.loot)) {
       s.checkpoint = { ...c, loot: s.loot }
@@ -110,18 +113,18 @@ export function step(s: State, level: Level, inp: Input, dt: number, rnd = Math.
 
   if (lit) {
     const ex = exhibitAt(level, inp), g = lit.g
-    if (inp.moving || !ex) return caught(s, ex ? MOVED_IN_LIGHT : 'Caught in the open, off any exhibit'), ev
+    if (inp.moving || !ex) return caught(s, ex ? MOVED_IN_LIGHT : 'You were seen.\nHide in the dark, or stand on a plinth.'), ev
     const bump = (n: number, why: string, e: Event): void => { s.sus = Math.min(100, s.sus + n); s.reason = why; ev.push(e) }
     const checks = lit.def.checks ?? GUARD_CHECKS
-    if (checks.includes('blink') && inp.blink) { s.blinks++; bump(TUNE.blink, 'You blinked', 'blink') }
-    if (checks.includes('head') && inp.headMoved) bump(TUNE.head, 'You moved your head', 'head')
-    if (checks.includes('talk') && inp.talkStarted) bump(TUNE.talk, 'You talked', 'talk')
+    if (checks.includes('blink') && inp.blink) { s.blinks++; bump(TUNE.blink, 'You blinked.\nBlink when the guard looks away.', 'blink') }
+    if (checks.includes('head') && inp.headMoved) bump(TUNE.head, 'You moved your head.\nKeep your head still, like stone.', 'head')
+    if (checks.includes('talk') && inp.talkStarted) bump(TUNE.talk, "You talked.\nStatues don't talk. Keep your mouth shut.", 'talk')
     if (checks.includes('face') && g.watchT > TUNE.grace && inp.face !== ex.face) {
-      bump(TUNE.wrongFacePerSec * dt, `Wrong face: the ${EXHIBIT_NAME[ex.kind][ex.face]} needs a ${FACE_WORD[ex.face]}`, 'wrongFace')
+      bump(TUNE.wrongFacePerSec * dt, `Wrong face.\nCopy the face on the plaque: a ${FACE_WORD[ex.face]}.`, 'wrongFace')
     }
     if (checks.includes('blink')) {
       s.dry += TUNE.dryPerSec * dt
-      if (s.dry >= 100) { s.dry = 0; s.blinks++; bump(TUNE.blink, 'Your eyes gave in and blinked', 'autoBlink') }
+      if (s.dry >= 100) { s.dry = 0; s.blinks++; bump(TUNE.blink, 'Your eyes gave in.\nBlink during the "!" so they\'re fresh.', 'autoBlink') }
     } else {
       s.dry = Math.max(0, s.dry - TUNE.dryRecoverPerSec * dt)
     }

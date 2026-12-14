@@ -248,7 +248,7 @@ type Glow = Rect & { color: CanvasGradient }
 type Accent = Glow & { cutout: CanvasGradient; visible: boolean }
 type Lantern = { x: number; y: number; end: number; glow: Glow; beam: CanvasGradient }
 type GuardLight = { guard: GuardDef; away: Lantern; warn: Lantern; watch: Lantern; frame: number }
-const WARN_STEPS = 32
+const WARN_STEPS = 8
 const AWAY = WARN_STEPS + 1
 const WATCH = AWAY + 1
 const HIDDEN = -1
@@ -314,10 +314,10 @@ export class MuseumLighting {
         const end = facing < 0 ? guard.zone.x : guard.zone.x + guard.zone.w
         const watch = anim === 'watch'
         const beam = surface.createLinearGradient(x, y, end === x ? end + facing : end, y)
-        beam.addColorStop(0, watch ? 'rgba(255,240,160,0.48)' : 'rgba(255,240,160,0.19)')
-        beam.addColorStop(1, watch ? 'rgba(232,184,74,0.26)' : 'rgba(232,184,74,0.06)')
+        beam.addColorStop(0, watch ? 'rgba(255,240,160,0.48)' : hex(PAL.red2) + 'd9')
+        beam.addColorStop(1, watch ? 'rgba(232,184,74,0.26)' : hex(PAL.red1) + '99')
         const glow = anim === 'stand' ? makeGlow(x, y, 12, '232,184,74', 0.23)
-          : makeGlow(x, y, watch ? 25 : 16, '255,244,214', watch ? 0.68 : 0.29)
+          : watch ? makeGlow(x, y, 25, '255,244,214', 0.68) : makeGlow(x, y, 16, '192,52,74', 0.48)
         return { x, y, end, glow, beam }
       }
       return { guard, away: makeLantern('stand', -guard.facing), warn: makeLantern('turn', guard.facing),
@@ -340,14 +340,14 @@ export class MuseumLighting {
     for (let i = 0; i < this.lanterns.length; i++) {
       const light = this.lanterns[i], g = state.guards[i]
       let frame = g.phase === 'away' ? AWAY : g.phase === 'watch' ? WATCH
-        : Math.round((1 - g.phaseLeft / TUNE.warn) * WARN_STEPS)
+        : Math.min(WARN_STEPS - 1, Math.max(0, Math.floor((1 - g.phaseLeft / TUNE.warn) * WARN_STEPS)))
       if (!this.guardVisible(light, frame)) frame = HIDDEN
       if (frame !== light.frame) { light.frame = frame; dirty = true }
     }
     if (this.painting && this.showAccent(this.painting, !state.loot)) dirty = true
     for (let i = 0; i < this.checkpoints.length; i++) {
       const c = level.checkpoints[i]
-      const on = passed ? passed.has(i) : c.x === state.checkpoint.x && c.y === state.checkpoint.y
+      const on = passed ? passed.has(i + 1) : c.x === state.checkpoint.x && c.y === state.checkpoint.y
       if (this.showAccent(this.checkpoints[i], on)) dirty = true
     }
     if (!dirty) return
@@ -383,13 +383,11 @@ export class MuseumLighting {
 
   private guardVisible(light: GuardLight, frame: number): boolean {
     const z = light.guard.zone
-    if (frame === WATCH) return this.intersects(z.x, z.y, z.x + z.w, z.y + z.h)
-    const { x, y, end, glow } = frame === AWAY ? light.away : light.warn
-    const far = frame === AWAY ? x : x + (end - x) * frame / WARN_STEPS
-    const spread = frame === AWAY ? 0 : frame / WARN_STEPS * 0.78 * z.h
+    if (frame !== AWAY) return this.intersects(z.x, z.y, z.x + z.w, z.y + z.h)
+    const { glow } = light.away
     return this.intersects(
-      Math.max(z.x, Math.min(glow.x, far)), Math.max(z.y, Math.min(glow.y, y - spread * 0.62)),
-      Math.min(z.x + z.w, Math.max(glow.x + glow.w, far)), Math.min(z.y + z.h, Math.max(glow.y + glow.h, y + spread * 0.56))
+      Math.max(z.x, glow.x), Math.max(z.y, glow.y),
+      Math.min(z.x + z.w, glow.x + glow.w), Math.min(z.y + z.h, glow.y + glow.h)
     )
   }
 
@@ -416,17 +414,15 @@ export class MuseumLighting {
     ctx.clip()
     if (frame !== AWAY) {
       const watch = frame === WATCH
-      const progress = watch ? 1 : frame / WARN_STEPS
-      if (watch) {
-        ctx.fillStyle = 'rgba(232,184,74,0.07)'
-        ctx.fillRect(z.x, z.y, z.w, z.h)
-      }
-      const far = x + (end - x) * progress
-      const spread = (watch ? 1 : progress * 0.78) * z.h
+      const pulse = 0.65 + 0.35 * Math.cos(frame * Math.PI / 2)
+      ctx.globalAlpha = watch ? 1 : pulse
+      ctx.fillStyle = watch ? hex(PAL.gold2) + '20' : hex(PAL.red2) + '55'
+      ctx.fillRect(z.x, z.y, z.w, z.h)
+      const spread = z.h
       ctx.beginPath()
       ctx.moveTo(x, y - 2)
-      ctx.lineTo(far, y - spread * 0.62)
-      ctx.lineTo(far, y + spread * 0.56)
+      ctx.lineTo(end, y - spread * 0.62)
+      ctx.lineTo(end, y + spread * 0.56)
       ctx.lineTo(x, y + 3)
       ctx.closePath()
       ctx.globalCompositeOperation = 'destination-out'
@@ -435,6 +431,10 @@ export class MuseumLighting {
       ctx.globalCompositeOperation = 'source-over'
       ctx.fillStyle = beam
       ctx.fill()
+      ctx.fillStyle = watch ? hex(PAL.gold3) + 'b3' : hex(PAL.red2)
+      ctx.fillRect(z.x, z.y, 1, z.h)
+      ctx.fillRect(z.x + z.w - 1, z.y, 1, z.h)
+      ctx.globalAlpha = 1
     }
     ctx.fillStyle = glow.color
     ctx.fillRect(glow.x, glow.y, glow.w, glow.h)
