@@ -11,6 +11,7 @@ const GUIDE_W = 96, GUIDE_H = 106
 export class Scan extends Phaser.Scene {
   private preview!: HTMLDivElement
   private guide!: HTMLDivElement
+  private sweep!: HTMLDivElement
   private previewSource: typeof signals.source = null
   private status!: Phaser.GameObjects.Text
   private nameEntry!: Phaser.GameObjects.Text
@@ -36,7 +37,14 @@ export class Scan extends Phaser.Scene {
     this.guide = document.createElement('div')
     this.guide.style.cssText = `position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%);
       width: ${GUIDE_W}px; height: ${GUIDE_H}px; box-sizing: border-box; border: 1px solid #9ec0e8;
-      border-radius: 50%`
+      border-radius: 50%; overflow: hidden`
+    // While the SDK warms up (3-4 s), a scan line sweeps the oval so the wait reads as "scanning".
+    this.sweep = document.createElement('div')
+    this.sweep.style.cssText = `position: absolute; left: 0; right: 0; height: 2px; background: #e8b84a;
+      box-shadow: 0 0 6px 2px #e8b84a88; animation: scan-sweep 1.4s ease-in-out infinite alternate`
+    const keyframes = document.createElement('style')
+    keyframes.textContent = '@keyframes scan-sweep { from { top: 4% } to { top: 94% } }'
+    this.guide.append(keyframes, this.sweep)
     this.preview.append(this.guide)
     this.add.dom(x, y, this.preview).pointerEvents = 'none'
 
@@ -89,6 +97,7 @@ export class Scan extends Phaser.Scene {
     const fit = ready && !problem && !!head && head.size >= 0.18 && head.size <= 0.45
       && ((head.x - 0.5) * w / (GUIDE_W / 2)) ** 2 + ((head.y - 0.5) * h / (GUIDE_H / 2)) ** 2 <= 1
     this.fitSince = fit ? this.fitSince ?? now : null
+    this.sweep.style.display = ready ? 'none' : 'block'
     this.guide.style.borderColor = fit ? '#e8b84a' : '#9ec0e8'
     this.status.setText(problem || (!ready ? 'Starting camera…' : fit ? 'Got you.' : 'Fit your face in the oval'))
     this.prompt.setText(this.canContinue() ? 'Enter to continue' : 'Hold your face in the oval')
