@@ -11,12 +11,6 @@ function canvas(w = FACE_W, h = FACE_H): HTMLCanvasElement {
 
 const face = canvas()
 const ctx = face.getContext('2d', { willReadFrequently: true })!
-ctx.fillStyle = '#b57e5a'
-ctx.fillRect(0, 0, FACE_W, FACE_H)
-ctx.fillStyle = '#2a1a14'
-ctx.fillRect(12, 24, 6, 6)
-ctx.fillRect(30, 24, 6, 6)
-ctx.fillRect(18, 41, 12, 4)
 const raw = ctx.getImageData(0, 0, FACE_W, FACE_H) // last cleaned face, before recolouring
 const pixels = ctx.createImageData(FACE_W, FACE_H)
 
@@ -32,6 +26,23 @@ let lastAt = -Infinity
 let lastLook: Look | undefined
 let skinPalette: SkinPalette | undefined
 let paletteAt = -Infinity
+
+export function clearFace(game: Phaser.Game): void {
+  ctx.clearRect(0, 0, FACE_W, FACE_H)
+  workCtx.clearRect(0, 0, WORK_W, WORK_H)
+  for (const buffer of [raw, pixels, filtered]) buffer.data.fill(0)
+  lastAt = paletteAt = -Infinity
+  lastLook = skinPalette = undefined
+  if (game.textures.exists('face')) {
+    const texture = game.textures.get('face') as Phaser.Textures.CanvasTexture
+    texture.clear()
+  }
+  if (game.textures.exists('caughtcam')) {
+    const snapshot = game.textures.get('caughtcam').getSourceImage() as HTMLCanvasElement
+    snapshot.width = snapshot.height = 0
+    game.textures.remove('caughtcam')
+  }
+}
 
 export function sourceSize(source: HTMLVideoElement | HTMLCanvasElement): { w: number; h: number } {
   return 'videoWidth' in source

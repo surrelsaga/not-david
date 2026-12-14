@@ -5,9 +5,12 @@ else {
   const { Heist, Hud, Result, W, H, SCALE } = await import('./scenes')
   const { Fitting } = await import('./fitting')
   const { Scan } = await import('./scan')
-  const { startSignals } = await import('./signals')
+  const { Title } = await import('./title')
+  const { Story } = await import('./story')
+  const { Settings } = await import('./settings')
+  const { loadAudio } = await import('./audio')
   await (await import('./art/font')).loadFont()
-  startSignals()
+  const directHall = import.meta.env.DEV && /autoplay|spawn=/.test(location.hash)
   new Phaser.Game({
     type: Phaser.AUTO,
     parent: document.body,
@@ -18,6 +21,7 @@ else {
     physics: { default: 'arcade', arcade: { gravity: { x: 0, y: 700 } } },
     backgroundColor: '#0e0b1a',
     scale: { mode: Phaser.Scale.FIT, autoCenter: Phaser.Scale.CENTER_BOTH },
-    scene: [Scan, Fitting, Heist, Hud, Result]
+    callbacks: { postBoot: loadAudio },
+    scene: [directHall ? Heist : Title, ...(directHall ? [Title] : [Heist]), Story, Scan, Fitting, Hud, Result, Settings]
   })
 }

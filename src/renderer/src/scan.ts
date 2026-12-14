@@ -117,7 +117,9 @@ export class Scan extends Phaser.Scene {
     })
     this.prompt = this.add
       .text(252, 240, 'Hold your face in the oval', textStyle(3, { color: hex(PAL.moon1) }))
-      .setOrigin(0, 0.5)
+      .setOrigin(0, 0.5).setInteractive({ useHandCursor: true })
+      .on('pointerdown', () => this.startIfReady())
+    this.prompt.input!.enabled = false
 
     const keyboard = this.input.keyboard!
     keyboard.on('keydown', this.startOnKey, this)
@@ -211,6 +213,7 @@ export class Scan extends Phaser.Scene {
     }
     const prompt = canGo ? 'SPACE ▸ START' : 'Hold your face in the oval'
     const promptColor = hex(canGo ? (Math.floor(now / 450) % 2 === 0 ? PAL.gold3 : PAL.gold2) : PAL.moon1)
+    this.prompt.input!.enabled = canGo
     if (this.prompt.text !== prompt) this.prompt.setText(prompt)
     if (this.prompt.style.color !== promptColor) this.prompt.setColor(promptColor)
   }
@@ -354,7 +357,11 @@ export class Scan extends Phaser.Scene {
       return
     }
     const starts = event.key === 'Enter' || (event.key === ' ' && document.activeElement !== this.nameEntry)
-    if (starts && !event.repeat && this.canContinue()) {
+    if (starts && !event.repeat) this.startIfReady()
+  }
+
+  private startIfReady(): void {
+    if (this.canContinue()) {
       this.continue(this.nameEntry.value.trim() || randomThiefName())
     }
   }

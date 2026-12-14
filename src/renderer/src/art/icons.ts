@@ -4,6 +4,10 @@ export const ICONS = {
   size: { w: 9, h: 9 },
   legend: { o: 'night0', w: 'marble4', r: 'red2', d: 'red1', b: 'moon1', g: 'gold3', k: 'gold1' },
   frames: {
+    gear: [
+      '...ggg...', '.g.gkg.g.', '.ggkkkgg.', 'ggk..kggg',
+      'gkk...kkg', 'ggk..kggg', '.ggkkkgg.', '.g.gkg.g.', '...ggg...'
+    ],
     eye: [
       '.........', '.........', '..ooooo..', '.owwwwwo.',
       'owwoowwwo', '.owwwwwo.', '..ooooo..', '.........', '.........'

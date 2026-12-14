@@ -12,6 +12,8 @@ import { signals, usingCamera } from './signals'
 import { validationMessage } from './signals/messages'
 import { snapshotFace, updateFace } from './face/texture'
 import type { Bot, Controls } from './dev/autoplay'
+import { onMenuKey } from './menu'
+import { playSound, toggleMute } from './audio'
 import { coach, type CoachSide, type CoachTarget } from './coach'
 
 export const W = 480, H = 270
@@ -39,20 +41,6 @@ const eventIcons: Partial<Record<Event, Icon>> = {
 }
 const eventVolumes = { doubleTake: 0.24, loot: 0.31, checkpoint: 0.25 }
 const soundFiles = import.meta.glob('./assets/sfx/*.ogg', { eager: true, query: '?url', import: 'default' }) as Record<string, string>
-const muteKey = 'heist-muted'
-
-function playSound(scene: Phaser.Scene, key: string, volume: number): void {
-  if (!scene.sound.locked && !scene.registry.get(muteKey) && scene.cache.audio.exists(key)) {
-    scene.sound.play(key, { volume, loop: false })
-  }
-}
-
-function toggleMute(scene: Phaser.Scene): void {
-  const muted = !scene.registry.get(muteKey)
-  scene.registry.set(muteKey, muted)
-  scene.sound.mute = muted
-}
-
 function addThief(scene: Phaser.Scene, x: number, y: number, scale = 1) {
   const body = scene.add.sprite(0, 0, artKey('thief', 'idle')).setOrigin(0.5, 1)
   const face = scene.add.image(0, -BODY_H, 'face').setDisplaySize(HEAD_W, HEAD_H).setOrigin(0.5, 1)
@@ -70,6 +58,7 @@ const coachCopy = {
   controls: usingCamera ? 'Your controls.\nThey fade after your first move.' : 'Your controls.\nThey stay here while you play.',
   eyes: 'Your eyes dry out in the light.\nFull bar = you blink.',
   suspicion: "Guard suspicion.\nFull bar = you're caught.",
+  settings: 'Open settings here or press Esc.\nThe game pauses while you choose.',
   guard: "What this guard checks.\nDon't do it while the light is on you.",
   face: 'Copy the face on the sign.\nGreen = good.',
   stand: "You're in position.\nStand still and become art."
@@ -139,7 +128,7 @@ export class Heist extends Phaser.Scene {
     preloadActors(this)
     for (const [path, url] of Object.entries(soundFiles)) {
       const key = path.split('/').at(-1)!.slice(0, -4)
-      if (key !== 'scan' && key !== 'ui' && !this.cache.audio.exists(key)) this.load.audio(key, url)
+      if (key !== 'scan' && !this.cache.audio.exists(key)) this.load.audio(key, url)
     }
     if (!this.textures.exists('blockout')) {
       this.textures.createCanvas('blockout', 160, 16)
@@ -232,13 +221,15 @@ export class Heist extends Phaser.Scene {
       .startFollow(this.player, true, 0.12, 0.12)
     this.keys = this.input.keyboard!.addKeys('LEFT,RIGHT,UP,DOWN,A,D,W,S,SPACE,M,TAB') as never
     this.keys = Object.fromEntries(Object.entries(this.keys).map(([k, v]) => [k.toLowerCase(), v])) as Keys
+    onMenuKey(this, (key) => { if (key === 'escape') this.openSettings() })
     this.scene.launch('Hud')
     this.feet = { x: this.player.x, y: this.player.y + 12 }
     this.drawActors(0)
     this.offerCoach('intro')
     this.offerCoach('controls', { target: 'controls', side: 'above' }, '1/3')
     this.offerCoach('eyes', { target: { x: 8, y: 8, width: 71, height: 12 }, side: 'below' }, '2/3')
-    this.offerCoach('suspicion', { target: { x: W - 98, y: 8, width: 90, height: 12 }, side: 'below' }, '3/3')
+    this.offerCoach('suspicion', { target: { x: W - 119, y: 8, width: 90, height: 12 }, side: 'below' }, '3/3')
+    this.offerCoach('settings', { target: { x: W - 23, y: 5, width: 18, height: 18 }, side: 'below' })
     if (import.meta.env.DEV && location.hash.includes('autoplay')) import('./dev/autoplay').then((m) => { this.bot = new m.Bot() })
   }
 
@@ -373,6 +364,22 @@ export class Heist extends Phaser.Scene {
       }
     }
     for (const [key, volume] of sounds) playSound(this, key, volume)
+  }
+
+  openSettings(): void {
+    if (!this.scene.isActive()) return
+    this.cameras.main.stopFollow()
+    this.scene.pause()
+    this.scene.pause('Hud')
+    this.scene.launch('Settings', { from: 'Heist' })
+  }
+
+  resumeAfterSettings(): void {
+    this.input.keyboard!.resetKeys()
+    this.last = { blinks: signals.blinkCount, head: signals.headOffset > 0.5, talking: signals.talking }
+    const camera = this.cameras.main
+    const { scrollX, scrollY } = camera
+    camera.startFollow(this.player, true, 0.12, 0.12).setScroll(scrollX, scrollY)
   }
 
   private startHall(): void {
@@ -603,7 +610,13 @@ export class Hud extends Phaser.Scene {
     this.cameras.main.setOrigin(0).setZoom(SCALE)
     this.g = this.add.graphics()
     this.eye = this.add.image(14, 14, artKey('icon', 'eye'))
-    this.add.image(W - 14, 14, artKey('icon', 'suspicion'))
+    this.add.image(W - 35, 14, artKey('icon', 'suspicion'))
+    const gear = this.add.rectangle(W - 14, 14, 18, 18, C.night1)
+      .setStrokeStyle(1, C.night5).setDepth(101).setInteractive({ useHandCursor: true })
+    this.add.image(W - 14, 14, artKey('icon', 'gear')).setDepth(102)
+    gear.on('pointerover', () => gear.setStrokeStyle(1, C.gold2))
+      .on('pointerout', () => gear.setStrokeStyle(1, C.night5))
+      .on('pointerdown', () => (this.scene.get('Heist') as Heist).openSettings())
     this.title = this.add.text(W / 2, 5, 'FREEZE', { ...textStyle(5), color: '#fff0a0', strokeThickness: 2 })
       .setOrigin(0.5, 0)
     this.monitor = this.add.container(8, H - MONITOR_H - 31, [
@@ -683,11 +696,11 @@ export class Hud extends Phaser.Scene {
     const heist = this.scene.get('Heist') as Heist, s = heist.s, now = this.time.now
     if (!s) return
     const g = this.g.clear()
-    g.fillStyle(C.night0).fillRect(22, 11, 57, 6).fillRect(W - 98, 11, 76, 6)
-    g.lineStyle(1, C.night5).strokeRect(22.5, 11.5, 56, 5).strokeRect(W - 97.5, 11.5, 75, 5)
+    g.fillStyle(C.night0).fillRect(22, 11, 57, 6).fillRect(W - 119, 11, 76, 6)
+    g.lineStyle(1, C.night5).strokeRect(22.5, 11.5, 56, 5).strokeRect(W - 118.5, 11.5, 75, 5)
     g.fillStyle(s.dry > 70 ? C.red2 : C.moon1).fillRect(23, 12, Math.round(55 * s.dry / 100), 4)
     g.fillStyle(s.sus > 75 ? C.red2 : s.sus > 40 ? C.gold2 : C.marble4)
-      .fillRect(W - 97, 12, Math.round(74 * s.sus / 100), 4)
+      .fillRect(W - 118, 12, Math.round(74 * s.sus / 100), 4)
     const blinkTexture = artKey('icon', blinkIconAt(now))
     if (this.eye.texture.key !== blinkTexture) this.eye.setTexture(blinkTexture)
     const phase = guardOver(s, heist.level, heist.feet)?.g.phase
@@ -704,7 +717,7 @@ export class Hud extends Phaser.Scene {
     this.controls.setVisible(!heist.caughtPanel)
     this.caught.setVisible(heist.caughtPanel)
     if (heist.caughtPanel) {
-      this.caughtCam.setTexture('caughtcam')
+      this.caughtCam.setTexture(this.textures.exists('caughtcam') ? 'caughtcam' : 'face')
       if (this.reason.text !== s.reason) this.reason.setText(s.reason)
     }
   }
@@ -731,15 +744,18 @@ export class Result extends Phaser.Scene {
       this.add.rectangle(W / 2, 208, 70, 14, C.gold0).setStrokeStyle(1, C.gold2)
       this.add.text(W / 2, 208, 'STONE COLD', { ...smallText, color: '#fff0a0' }).setOrigin(0.5)
     }
-    this.add.text(W / 2, 228, 'SPACE  play again   M  mute', { ...smallText, color: '#9ec0e8' }).setOrigin(0.5)
-    const keyboard = this.input.keyboard!
-    const mute = () => toggleMute(this)
-    keyboard.on('keydown-M', mute)
-    keyboard.once('keydown-SPACE', () => this.scene.start('Heist', { map: 'hall' }))
-    this.events.once('shutdown', () => {
-      keyboard.off('keydown-M', mute)
-      this.sound.stopAll()
+    const playAgain = () => this.scene.start('Heist', { map: 'hall' })
+    const title = () => this.scene.start('Title')
+    this.add.text(202, 231, 'SPACE  Play again', { ...smallText, color: '#9ec0e8' }).setOrigin(0.5)
+      .setInteractive({ useHandCursor: true }).on('pointerdown', playAgain)
+    this.add.text(309, 231, 'ESC  Title', { ...smallText, color: '#9ec0e8' }).setOrigin(0.5)
+      .setInteractive({ useHandCursor: true }).on('pointerdown', title)
+    onMenuKey(this, (key) => {
+      if (key === 'm') toggleMute(this)
+      if (key === ' ' || key === 'enter') playAgain()
+      if (key === 'escape') title()
     })
+    this.events.once('shutdown', () => this.sound.stopAll())
   }
 
   update(): void { updateFace(this.game, 'skin', this.time.now) }

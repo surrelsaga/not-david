@@ -39,6 +39,12 @@ export class Fitting extends Phaser.Scene {
     this.bar = this.add.rectangle((W - BAR_WIDTH) / 2, 146, 0, 8, PAL.gold2).setOrigin(0, 0.5)
     this.status = this.add.text(center, 165, '', { ...TEXT, wordWrap: { width: 290 } }).setOrigin(0.5, 0)
     this.add.text(center, 202, 'Enter to skip', { ...TEXT, fontSize: `${32 / SCALE}px`, color: hex(PAL.moon1) }).setOrigin(0.5)
+      .setInteractive({ useHandCursor: true }).on('pointerdown', () => this.skip())
+  }
+
+  private skip(): void {
+    if (signals.head && !this.fitted) signals.setBaseline(signals.head)
+    this.scene.start('Heist')
   }
 
   private showStatus(text: string): void {
@@ -48,8 +54,7 @@ export class Fitting extends Phaser.Scene {
   update(_time: number, delta: number): void {
     const head = signals.head
     if (Phaser.Input.Keyboard.JustDown(this.enter)) {
-      if (head && !this.fitted) signals.setBaseline(head)
-      this.scene.start('Heist')
+      this.skip()
       return
     }
     if (this.fitted) return
