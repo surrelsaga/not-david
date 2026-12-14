@@ -15,7 +15,10 @@ export function drawMuseumPanel(
     }
   }
 
-  // Main framed museum panel.
+  drawMuseumFrame(g, px, py, pw, ph)
+}
+
+export function drawMuseumFrame(g: Phaser.GameObjects.Graphics, px: number, py: number, pw: number, ph: number): void {
   g.fillStyle(PAL.night0).fillRect(px - 2, py - 2, pw + 4, ph + 4)
   g.fillStyle(PAL.night3).fillRect(px, py, pw, ph)
   g.fillStyle(PAL.night4).fillRect(px, py, pw, 1)
@@ -36,5 +39,4 @@ export function drawMuseumPanel(
     g.fillStyle(PAL.gold2).fillRect(cx + 1, cy + 1, 3, 3)
     g.fillStyle(PAL.gold3).fillRect(cx + 1, cy + 1, 1, 1)
   }
-
 }
