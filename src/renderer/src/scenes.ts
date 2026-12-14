@@ -1,74 +1,83 @@
 import Phaser from 'phaser'
 import mapJson from './maps/grand-hall.json'
 import { drawEnvironment, preloadEnvironment, type MuseumLighting } from './art/env'
-import {
-  EXHIBIT_NAME, exhibitAt, FACE_WORD, guardOver, levelFromTiled, newState, respawn, step, topFace,
-  type Event, type Face, type State
-} from './game/rules'
+import { animKey, artKey, portraitHeight, portraitPlaqueY, preloadActors } from './art/actors'
+import { FONT } from './art/font'
+import type { Icon } from './art/icons'
+import { PAL as C } from './art/palette'
+import { CHECKPOINT, GOLDEN_PAINTING, GUARD, PLINTH, PORTRAIT_FRAME } from './art/sprites'
+import { exhibitAt, guardOver, levelFromTiled, newState, respawn, step, topFace, type Event, type State } from './game/rules'
 import { signals, usingCamera } from './signals'
 import { validationMessage } from './signals/messages'
-import type { Look } from './face/crop'
 import { snapshotFace, updateFace } from './face/texture'
 import type { Bot, Controls } from './dev/autoplay'
 
 export const W = 480, H = 270
 export const SCALE = 3
 const MOVE = { speed: 90, jump: 270, climb: 110 }
-const PLINTH = 14
-const HEAD_W = 16, HEAD_H = 20
-const BODY_H = 16
+const HEAD_W = 16, HEAD_H = 20, BODY_H = 16
 const MONITOR_W = 32, MONITOR_H = 40
 const level = levelFromTiled(mapJson)
-const C = {
-  night0: 0x0e0b1a, night1: 0x1a1530, night2: 0x282247, night3: 0x3a3260, night5: 0x6b5fa0,
-  marble2: 0xb5aa9c, marble3: 0xd8cfc0, marble4: 0xf2ebde,
-  wood0: 0x2a1a14, wood1: 0x4a2e20, wood2: 0x6e4630,
-  gold0: 0x6b4a1a, gold1: 0xb8862e, gold2: 0xe8b84a, gold3: 0xfff0a0,
-  red1: 0x8a1c30, red2: 0xc0344a, moon1: 0x9ec0e8, beam: 0xfff4d6, guard0: 0x16233a, guard1: 0x2e4468,
-  skin: 0xe0b090
-}
-const TEXT = { fontFamily: 'monospace', fontSize: '8px', color: '#f2ebde', resolution: SCALE }
 
-function drawHead(g: Phaser.GameObjects.Graphics, x: number, y: number, face: Face, o: { look?: Look; s?: number } = {}): void {
-  const s = o.s ?? 1
-  g.fillStyle(o.look === 'stone' ? C.marble3 : o.look === 'paint' ? C.wood2 : C.skin)
-  g.fillEllipse(x, y, 10 * s, 12 * s)
-  g.fillStyle(C.night0)
-  for (const dx of [-2, 2]) {
-    g.fillRect(x + dx * s - s / 2, y - 1.5 * s, s, (face === 'surprise' ? 2 : 1) * s)
+const textStyle = (size: number): Phaser.Types.GameObjects.Text.TextStyle => ({
+  fontFamily: FONT, fontSize: `${16 * size / SCALE}px`, color: '#f2ebde', resolution: SCALE,
+  stroke: '#0e0b1a', strokeThickness: 1
+})
+const smallText = textStyle(2)
+const eventIcons: Partial<Record<Event, Icon>> = {
+  blink: 'closedEye', head: 'head', talk: 'speech', wrongFace: 'wrongFace', autoBlink: 'tear'
+}
+const eventVolumes = { doubleTake: 0.24, loot: 0.31, checkpoint: 0.25 }
+const soundFiles = import.meta.glob('./assets/sfx/*.ogg', { eager: true, query: '?url', import: 'default' }) as Record<string, string>
+const muteKey = 'heist-muted'
+
+function playSound(scene: Phaser.Scene, key: string, volume: number): void {
+  if (!scene.sound.locked && !scene.registry.get(muteKey) && scene.cache.audio.exists(key)) {
+    scene.sound.play(key, { volume, loop: false })
   }
-  if (face === 'surprise') g.fillRect(x - s, y + 2 * s, 2 * s, 3 * s)
-  else if (face === 'happy') { g.fillRect(x - 2 * s, y + 2 * s, s, s); g.fillRect(x + s, y + 2 * s, s, s); g.fillRect(x - s, y + 3 * s, 2 * s, s) }
-  else g.fillRect(x - 1.5 * s, y + 3 * s, 3 * s, s)
 }
 
-const LABEL: Partial<Record<Event, string>> = {
-  blink: 'blink detected', head: 'head moved', talk: 'talking', wrongFace: 'wrong face', autoBlink: 'your eyes gave in'
-}
-const MESSAGE: Partial<Record<Event, string>> = {
-  doubleTake: '"Hm?" Double-take!', loot: 'Got it! Back down to the exit.', phew: '"...must be the wind."', checkpoint: 'Checkpoint'
+function toggleMute(scene: Phaser.Scene): void {
+  const muted = !scene.registry.get(muteKey)
+  scene.registry.set(muteKey, muted)
+  scene.sound.mute = muted
 }
 
-type Keys = Record<'left' | 'right' | 'up' | 'down' | 'a' | 'd' | 'w' | 's' | 'space' | 'r', Phaser.Input.Keyboard.Key>
+function addThief(scene: Phaser.Scene, x: number, y: number, scale = 1) {
+  const body = scene.add.sprite(0, 0, artKey('thief', 'idle')).setOrigin(0.5, 1)
+  const face = scene.add.image(0, -BODY_H, 'face').setDisplaySize(HEAD_W, HEAD_H).setOrigin(0.5, 1)
+  const beanie = scene.add.image(0, -BODY_H - HEAD_H + 2, artKey('beanie')).setOrigin(0.5, 1)
+  const container = scene.add.container(x, y, [body, face, beanie]).setScale(scale)
+  return { body, beanie, container }
+}
+
+type Keys = Record<'left' | 'right' | 'up' | 'down' | 'a' | 'd' | 'w' | 's' | 'space' | 'r' | 'm', Phaser.Input.Keyboard.Key>
+type Popup = { view: Phaser.GameObjects.Container; start: number; offset: number }
+type Footsteps = { next: number; variant: number }
 
 export class Heist extends Phaser.Scene {
   s!: State
-  labels = new Map<string, number>() // text -> expires at (ms)
-  msg = { text: '', until: 0 }
   caughtPanel = false
-  feet = { x: 0, y: 0 } // player position for the HUD
+  feet = { x: 0, y: 0 }
+  moved = false
   private lighting!: MuseumLighting
-  private dyn!: Phaser.GameObjects.Graphics
-  private face!: Phaser.GameObjects.Image
-  private beanie!: Phaser.GameObjects.Rectangle
+  private thief!: ReturnType<typeof addThief>
   private nameTag!: Phaser.GameObjects.Text
-  private bangs: Phaser.GameObjects.Text[] = []
+  private hint!: Phaser.GameObjects.Container
+  private hintFace!: Phaser.GameObjects.Image
+  private guards: { sprite: Phaser.GameObjects.Sprite; bang: Phaser.GameObjects.Image }[] = []
+  private checkpoints: Phaser.GameObjects.Sprite[] = []
+  private painting!: Phaser.GameObjects.Image
+  private popups = new Map<Icon, Popup>()
+  private thiefStep: Footsteps = { next: 0, variant: 0 }
+  private guardStep: Footsteps = { next: 0, variant: 0 }
   private player!: Phaser.Physics.Arcade.Image
   private ladders!: Phaser.Tilemaps.TilemapLayer
   private keys!: Keys
   private last = { blinks: 0, head: false, talking: false }
   private climbing = false
   private ending = false
+  private direction = 1
   private bot?: Bot
 
   constructor() { super('Heist') }
@@ -76,6 +85,11 @@ export class Heist extends Phaser.Scene {
   preload(): void {
     this.load.tilemapTiledJSON('hall', mapJson)
     preloadEnvironment(this)
+    preloadActors(this)
+    for (const [path, url] of Object.entries(soundFiles)) {
+      const key = path.split('/').at(-1)!.slice(0, -4)
+      if (key !== 'scan' && key !== 'ui' && !this.cache.audio.exists(key)) this.load.audio(key, url)
+    }
     if (!this.textures.exists('blockout')) {
       this.textures.createCanvas('blockout', 128, 16)
       this.textures.generate('px', { data: ['1'], pixelWidth: 1 })
@@ -84,25 +98,38 @@ export class Heist extends Phaser.Scene {
 
   create(): void {
     this.s = newState(level)
-    this.labels.clear(); this.ending = false; this.caughtPanel = false; this.climbing = false
+    this.popups.clear()
+    this.ending = this.caughtPanel = this.climbing = this.moved = false
+    this.direction = 1
+    this.thiefStep = { next: 0, variant: 0 }
+    this.guardStep = { next: 0, variant: 0 }
+    this.bot = undefined
     this.last = { blinks: signals.blinkCount, head: false, talking: signals.talking }
-    this.say('Climb to the painting at the top, then bring it back to the EXIT.', 4000)
-
     const map = this.make.tilemap({ key: 'hall' })
     const tiles = map.addTilesetImage('blockout', 'blockout')!
     const ground = map.createLayer('ground', tiles)!.setCollisionByExclusion([-1]).setVisible(false)
     this.ladders = map.createLayer('ladders', tiles)!.setVisible(false)
     this.lighting = drawEnvironment(this, mapJson, level)
-    this.lighting.draw(this.s.guards)
     this.drawProps()
-    this.dyn = this.add.graphics()
     updateFace(this.game, 'skin', this.time.now)
-    this.face = this.add.image(0, 0, 'face').setDisplaySize(HEAD_W, HEAD_H)
-    this.beanie = this.add.rectangle(0, 0, HEAD_W, 3, C.night0).setOrigin(0.5, 1)
-    this.nameTag = this.add.text(0, 0, this.registry.get('thief') ?? 'The Shadow', {
-      ...TEXT, stroke: '#0e0b1a', strokeThickness: 1
-    }).setOrigin(0.5, 1)
-    this.bangs = level.guards.map((g) => this.add.text(g.x, g.y - 52, '!', { ...TEXT, fontSize: '16px', color: '#e8b84a' }).setOrigin(0.5).setDepth(11))
+    this.thief = addThief(this, 0, 0)
+    this.nameTag = this.add.text(0, 0, this.registry.get('thief') ?? 'The Shadow', smallText)
+      .setOrigin(0.5, 1).setDepth(12)
+    this.hintFace = this.add.image(-6, 0, artKey('plaqueFaces', 'neutral'))
+    this.hint = this.add.container(0, 0, [
+      this.add.rectangle(0, 0, 28, 14, C.night0).setStrokeStyle(1, C.gold1),
+      this.add.triangle(0, 9, 0, 0, 6, 0, 3, 4, C.gold1),
+      this.hintFace,
+      this.add.image(6, 0, artKey('icon', 'noBlink'))
+    ]).setDepth(12).setVisible(false)
+    if (!this.registry.get('entrance-tip')) {
+      const intro = this.add.text(level.exit.x + 80, level.exit.y - 76,
+        'Steal the painting at the top.\nBring it back here.', {
+          ...textStyle(2), align: 'center', backgroundColor: '#0e0b1a'
+        }).setOrigin(0.5).setPadding(5, 3).setDepth(12)
+      this.registry.set('entrance-tip', true)
+      this.tweens.add({ targets: intro, alpha: 0, delay: 4600, duration: 500, onComplete: () => intro.destroy() })
+    }
 
     this.physics.world.setBounds(0, 0, map.widthInPixels, map.heightInPixels)
     // Dev only: #spawn=x,y starts the thief anywhere, for testing the level.
@@ -114,17 +141,17 @@ export class Heist extends Phaser.Scene {
     this.physics.add.collider(this.player, ground)
     this.cameras.main.setZoom(SCALE).setBounds(0, 0, map.widthInPixels, map.heightInPixels).setBackgroundColor(C.night2)
       .startFollow(this.player, true, 0.12, 0.12)
-    this.keys = this.input.keyboard!.addKeys('LEFT,RIGHT,UP,DOWN,A,D,W,S,SPACE,R') as never
+    this.keys = this.input.keyboard!.addKeys('LEFT,RIGHT,UP,DOWN,A,D,W,S,SPACE,R,M') as never
     this.keys = Object.fromEntries(Object.entries(this.keys).map(([k, v]) => [k.toLowerCase(), v])) as Keys
     this.scene.launch('Hud')
     this.feet = { x: this.player.x, y: this.player.y + 12 }
+    this.drawActors(0)
     if (import.meta.env.DEV && location.hash.includes('autoplay')) import('./dev/autoplay').then((m) => { this.bot = new m.Bot() })
   }
 
-  say(text: string, ms = 1800): void { this.msg = { text, until: this.time.now + ms } }
-
   update(_t: number, deltaMs: number): void {
     const k = this.keys
+    if (Phaser.Input.Keyboard.JustDown(k.m)) toggleMute(this)
     if (Phaser.Input.Keyboard.JustDown(k.r)) { this.scene.restart(); return }
     const body = this.player.body as Phaser.Physics.Arcade.Body
     this.feet = { x: body.center.x, y: body.bottom }
@@ -146,8 +173,10 @@ export class Heist extends Phaser.Scene {
         body.reset(at.x, at.y - 12)
         this.caughtPanel = false; this.ending = false; this.climbing = false
         this.last.blinks = signals.blinkCount
+        this.popups.forEach((popup) => popup.view.destroy())
+        this.popups.clear()
       }
-      this.drawActors(0); this.lighting.draw(this.s.guards); return
+      this.drawActors(0); return
     }
 
     if (this.s.paused) { body.setVelocityX(0); if (this.climbing) body.setVelocityY(0) } // a pause freezes you too
@@ -165,6 +194,7 @@ export class Heist extends Phaser.Scene {
     const moving = dir !== 0 || (this.climbing ? body.velocity.y !== 0 : !body.blocked.down)
 
     const head = signals.headOffset > 0.5, talking = signals.talking
+    const priorPhases = this.s.guards.map((guard) => guard.phase)
     const events = step(this.s, level, {
       x: body.center.x, y: body.bottom, moving,
       blink: signals.blinkCount !== this.last.blinks,
@@ -174,15 +204,28 @@ export class Heist extends Phaser.Scene {
       faceOk: signals.validationCode === 0
     }, Math.min(deltaMs, 50) / 1000)
     this.last = { blinks: signals.blinkCount, head, talking }
-    for (const e of events) {
-      if (LABEL[e]) this.labels.set(LABEL[e]!, this.time.now + 900)
-      if (MESSAGE[e]) this.say(MESSAGE[e]!)
+    const sounds = new Map<string, number>()
+    for (const event of events) {
+      const icon = eventIcons[event]
+      if (icon) this.showPopup(icon)
+      if (event in eventVolumes) sounds.set(event, eventVolumes[event as keyof typeof eventVolumes])
     }
-    this.drawActors(dir)
-    this.lighting.draw(this.s.guards)
-
     this.feet = { x: body.center.x, y: body.bottom }
     const over = guardOver(this.s, level, this.feet)
+    if (over && priorPhases[level.guards.indexOf(over.def)] !== over.g.phase) {
+      if (over.g.phase === 'warn') sounds.set('hm', 0.35)
+      if (over.g.phase === 'watch') sounds.set('freeze', 0.29)
+    }
+    const walking = !this.climbing && body.blocked.down && dir !== 0 && !body.blocked[dir > 0 ? 'right' : 'left']
+    if (!this.s.over && !this.s.paused) {
+      this.moved ||= walking || this.climbing && body.velocity.y !== 0 || jump && body.velocity.y < 0
+      if (walking) this.queueStep(sounds, 'step', this.thiefStep, 300, 0.17)
+      const distance = Math.min(...level.guards.map((guard, i) => this.s.guards[i].phase === 'away'
+        ? Math.hypot(guard.x - this.feet.x, 2 * (guard.y - this.feet.y))
+        : Infinity))
+      if (distance < 320) this.queueStep(sounds, 'guardStep', this.guardStep, 650, 0.24 * (1 - distance / 320))
+    }
+    this.drawActors(dir)
     const zoom = SCALE * (over?.g.phase === 'watch' ? 1.8 : over?.g.phase === 'warn' ? 1.25 : 1)
     const cam = this.cameras.main
     cam.setZoom(cam.zoom + (zoom - cam.zoom) * Math.min(1, deltaMs / 200))
@@ -192,147 +235,199 @@ export class Heist extends Phaser.Scene {
       if (this.s.over === 'escaped') console.log(`[run] ESCAPED in ${this.s.time.toFixed(1)} s, caught ${this.s.catches}x`)
       if (this.s.over === 'escaped') this.time.delayedCall(300, () => { this.scene.stop('Hud'); this.scene.start('Result', { ...this.s }) })
       else {
+        sounds.set('caught', 0.15)
         if (this.textures.exists('caughtcam')) this.textures.remove('caughtcam')
         this.textures.addCanvas('caughtcam', snapshotFace())
         this.time.delayedCall(900, () => { this.caughtPanel = true })
       }
     }
+    for (const [key, volume] of sounds) playSound(this, key, volume)
+  }
+
+  private queueStep(sounds: Map<string, number>, key: string, foot: Footsteps, interval: number, volume: number): void {
+    if (this.time.now < foot.next) return
+    foot.next = this.time.now + interval
+    sounds.set(`${key}-${foot.variant + 1}`, volume)
+    foot.variant = (foot.variant + 1) % 3
+  }
+
+  private showPopup(icon: Icon): void {
+    if (this.popups.has(icon)) return
+    const offset = [0, -12, 12, -24, 24].find((x) => ![...this.popups.values()].some((popup) => popup.offset === x)) ?? 0
+    const view = this.add.container(0, 0, [
+      this.add.rectangle(0, 0, 13, 13, C.night0).setStrokeStyle(1, C.night5),
+      this.add.image(0, 0, artKey('icon', icon))
+    ]).setDepth(13)
+    this.popups.set(icon, { view, start: this.time.now, offset })
   }
 
   private drawProps(): void {
-    const g = this.add.graphics()
-    // exit door
-    this.add.text(level.exit.x, level.exit.y - 48, 'EXIT', { ...TEXT, color: '#e8b84a' }).setOrigin(0.5)
-    // exhibits; the small face shows which expression each one needs
-    for (const e of level.exhibits) {
-      if (e.kind === 'statue') {
-        g.fillStyle(C.marble2).fillRect(e.x - 12, e.y - PLINTH, 24, PLINTH)
-        g.fillStyle(C.marble3).fillRect(e.x - 14, e.y - PLINTH, 28, 3)
-        drawHead(g, e.x, e.y - 6, e.face, { look: 'stone', s: 0.6 })
-      } else {
-        const y = e.y - BODY_H - HEAD_H / 2
-        g.fillStyle(C.gold1).fillRect(e.x - 13, y - 15, 26, 30)
-        g.fillStyle(C.night1).fillRect(e.x - 10, y - 12, 20, 24)
-        g.fillStyle(C.gold0).fillRect(e.x - 6, y - 27, 12, 8)
-        drawHead(g, e.x, y - 23, e.face, { look: 'paint', s: 0.5 })
-      }
+    for (const exhibit of level.exhibits) {
+      const statue = exhibit.kind === 'statue'
+      const set = statue ? PLINTH : PORTRAIT_FRAME
+      const x = exhibit.x - set.size.w / 2
+      const y = exhibit.y - (statue ? set.size.h : portraitHeight)
+      this.add.image(x, y, artKey(statue ? 'plinth' : 'tallPortrait')).setOrigin(0)
+      this.add.image(x + set.plaqueSlot.x, y + (statue ? set.plaqueSlot.y : portraitPlaqueY),
+        artKey('plaqueFaces', exhibit.face)).setOrigin(0)
     }
+    // Dress the open floor beside selected exhibits, clear of plaques and ledges.
+    for (const x of [216, 440, 424, 888]) {
+      const exhibit = level.exhibits.find((item) => item.x === x)!
+      const left = exhibit.x + 20
+      this.add.image(left, exhibit.y - 12, artKey('ropeSegment')).setOrigin(0)
+      for (const post of [left, left + 15]) this.add.image(post, exhibit.y, artKey('ropePost')).setOrigin(0.5, 1)
+    }
+    this.painting = this.add.image(level.painting.x, level.painting.y, artKey('goldenPainting')).setOrigin(0.5, 1)
+    this.checkpoints = level.checkpoints.map(({ x, y }) =>
+      this.add.sprite(x, y, artKey('checkpoint', 'off0')).setOrigin(0.5, 1))
+    this.guards = level.guards.map(({ x, y }) => ({
+      sprite: this.add.sprite(x, y, artKey('guard', 'stand')).setOrigin(0.5, 1),
+      bang: this.add.image(x, y - GUARD.size.h - 7, artKey('icon', 'bang')).setScale(1.5).setDepth(11)
+    }))
   }
 
   private drawActors(dir: number): void {
-    const g = this.dyn.clear(), s = this.s
+    const s = this.s
     const body = this.player.body as Phaser.Physics.Arcade.Body
-    // checkpoints: lit lantern = active
-    for (const c of level.checkpoints) {
+    let checkpointLight
+    this.checkpoints.forEach((sprite, i) => {
+      const c = level.checkpoints[i]
       const on = c.x === s.checkpoint.x && c.y === s.checkpoint.y
-      g.fillStyle(C.wood1).fillRect(c.x - 1, c.y - 20, 2, 20)
-      g.fillStyle(on ? C.gold3 : C.night5).fillRect(c.x - 3, c.y - 26, 6, 6)
-    }
-    if (!s.loot) { // the golden painting
-      const p = level.painting
-      g.fillStyle(C.gold1).fillRect(p.x - 16, p.y - 26, 32, 26)
-      g.fillStyle(C.gold3).fillRect(p.x - 13, p.y - 23, 26, 20)
-      g.fillStyle(C.red1).fillCircle(p.x, p.y - 13, 5)
-    }
-    // guards
-    level.guards.forEach((def, i) => {
-      const gs = s.guards[i], looking = gs.phase !== 'away', face = looking ? def.facing : -def.facing
-      g.fillStyle(C.guard0).fillRect(def.x - 6, def.y - 26, 12, 26)
-      g.fillStyle(C.skin).fillCircle(def.x, def.y - 32, 5)
-      g.fillStyle(C.guard1).fillRect(def.x - 6, def.y - 38, 12, 3)
-      g.fillStyle(C.night0).fillRect(def.x + face * 3, def.y - 33, 1, 1)
-      this.bangs[i].setVisible(gs.phase === 'warn')
+      sprite.play(animKey('checkpoint', on ? 'on' : 'off'), true)
+      if (on) checkpointLight = { x: c.x, y: c.y - CHECKPOINT.size.h + CHECKPOINT.light.y }
     })
-    // thief
-    const x = body.center.x, ex = exhibitAt(level, { x, y: body.bottom })
-    const disguised = !!ex && dir === 0 && body.blocked.down
-    const feet = Math.round(body.bottom) - (disguised && ex!.kind === 'statue' ? PLINTH : 0)
-    const headY = feet - BODY_H - HEAD_H / 2
-    const actorX = Math.round(x)
-    const look: Look = disguised ? (ex!.kind === 'statue' ? 'stone' : 'paint') : 'skin'
-    g.fillStyle(look === 'stone' ? C.marble3 : look === 'paint' ? C.wood2 : C.night0).fillRect(actorX - 4, feet - BODY_H, 8, BODY_H)
-    if (s.loot && !disguised) g.fillStyle(C.gold2).fillRect(x + 3, feet - 14, 8, 7)
-    updateFace(this.game, look, this.time.now)
-    this.face.setPosition(actorX, headY)
-    const beanieY = headY - HEAD_H / 2 + 2
-    this.beanie.setPosition(actorX, beanieY).setVisible(!disguised)
-    this.nameTag.setPosition(actorX, beanieY - this.beanie.height - 4).setVisible(!disguised && !this.caughtPanel)
+    this.painting.setVisible(!s.loot)
+    const lanterns = this.guards.map(({ sprite, bang }, i) => {
+      const def = level.guards[i], guard = s.guards[i]
+      const facing = guard.phase === 'away' ? -def.facing : def.facing
+      const anim = guard.phase === 'warn' ? 'turn' : guard.phase === 'watch' ? 'watch' : 'stand'
+      sprite.setFlipX(facing < 0).play(animKey('guard', anim), true)
+      bang.setVisible(guard.phase === 'warn')
+      const lantern = GUARD.lantern[anim]
+      const spriteLeft = def.x - GUARD.size.w / 2
+      return { x: spriteLeft + (facing < 0 ? GUARD.size.w - 1 - lantern.x : lantern.x), y: def.y - GUARD.size.h + lantern.y }
+    })
+    const paintingLight = s.loot ? undefined : { x: level.painting.x, y: level.painting.y - GOLDEN_PAINTING.size.h / 2 }
+    this.lighting.draw(s.guards, lanterns, paintingLight, checkpointLight)
+
+    const feet = { x: body.center.x, y: body.bottom }
+    const phase = guardOver(s, level, feet)?.g.phase
+    const ex = exhibitAt(level, feet)
+    const disguise = dir === 0 && body.blocked.down ? ex : undefined
+    const look = disguise?.kind
+    if (dir) this.direction = dir
+    const x = disguise?.x ?? Math.round(feet.x)
+    const y = disguise ? disguise.y - (look === 'statue' ? PLINTH.size.h : 13) : Math.round(feet.y)
+    const anim = look || s.over === 'caught' ? 'idle'
+      : s.loot ? 'carry'
+      : this.climbing ? 'climb'
+      : !body.blocked.down || body.velocity.y < 0 ? 'jump'
+      : dir ? 'walk' : 'idle'
+    this.thief.body.setFlipX(this.direction < 0).play(animKey(look ?? 'thief', anim), true)
+    this.thief.container.setPosition(x, y)
+    this.thief.beanie.setVisible(!look).setFlipX(this.direction < 0)
+    updateFace(this.game, look === 'statue' ? 'stone' : look === 'portrait' ? 'paint' : 'skin', this.time.now)
+    const crown = y - BODY_H - HEAD_H
+    this.nameTag.setPosition(x, crown - 5).setVisible(!look && s.over !== 'caught')
+
+    const showHint = ex && phase && phase !== 'away' && !s.over
+    this.hint.setVisible(!!showHint)
+    if (showHint) {
+      this.hint.setPosition(ex.x, ex.y - (ex.kind === 'statue' ? PLINTH.size.h + BODY_H + HEAD_H : portraitHeight) - 12)
+      this.hintFace.setTexture(artKey('plaqueFaces', ex.face))
+    }
+    for (const [icon, { view, start, offset }] of this.popups) {
+      const progress = (this.time.now - start) / 850
+      if (progress >= 1) {
+        view.destroy()
+        this.popups.delete(icon)
+      } else {
+        const baseX = showHint ? this.hint.x + 24 : x
+        view.setPosition(baseX + offset, Math.round(crown - 15 - progress * 17)).setAlpha(1 - progress ** 2)
+      }
+    }
   }
 }
 
 export class Hud extends Phaser.Scene {
   private g!: Phaser.GameObjects.Graphics
   private title!: Phaser.GameObjects.Text
-  private hint!: Phaser.GameObjects.Text
-  private msg!: Phaser.GameObjects.Text
-  private labels!: Phaser.GameObjects.Text
+  private eye!: Phaser.GameObjects.Image
   private pause!: Phaser.GameObjects.Text
   private monitor!: Phaser.GameObjects.Container
   private rec!: Phaser.GameObjects.Arc
-  private caughtBackdrop!: Phaser.GameObjects.Rectangle
+  private caught!: Phaser.GameObjects.Container
   private caughtCam!: Phaser.GameObjects.Image
-  private caught!: Phaser.GameObjects.Text
+  private reason!: Phaser.GameObjects.Text
+  private controls!: Phaser.GameObjects.Text
 
   constructor() { super('Hud') }
 
   create(): void {
     this.cameras.main.setOrigin(0).setZoom(SCALE)
     this.g = this.add.graphics()
-    this.monitor = this.add.container(8, H - MONITOR_H - 28, [
+    this.eye = this.add.image(14, 14, artKey('icon', 'eye'))
+    this.add.image(W - 14, 14, artKey('icon', 'suspicion'))
+    this.title = this.add.text(W / 2, 5, 'FREEZE', { ...textStyle(5), color: '#fff0a0', strokeThickness: 2 })
+      .setOrigin(0.5, 0)
+    this.monitor = this.add.container(8, H - MONITOR_H - 31, [
       this.add.rectangle(0, 0, MONITOR_W + 4, MONITOR_H + 4, C.night3).setOrigin(0),
       this.add.rectangle(2, 2, MONITOR_W, MONITOR_H, C.night0).setOrigin(0),
       this.add.image(2, 2, 'face').setOrigin(0).setDisplaySize(MONITOR_W, MONITOR_H)
     ]).setVisible(false)
     this.rec = this.add.circle(7, 7, 2, C.red2)
     this.monitor.add(this.rec)
-    this.add.text(W - 8, 14, 'suspicion', TEXT).setOrigin(1, 0)
-    this.add.text(8, 12, 'eyes drying', TEXT)
-    this.title = this.add.text(W / 2, 6, '', { ...TEXT, fontSize: '16px' }).setOrigin(0.5, 0)
-    this.hint = this.add.text(W / 2, 26, '', TEXT).setOrigin(0.5, 0)
-    this.msg = this.add.text(W / 2, 40, '', TEXT).setOrigin(0.5, 0)
-    this.labels = this.add.text(8, 26, '', { ...TEXT, color: '#c0344a' })
-    const panel = { ...TEXT, fontSize: '16px', align: 'center', backgroundColor: '#0e0b1a' }
-    this.pause = this.add.text(W / 2, H / 2, '', { ...panel, fontSize: '13px', wordWrap: { width: W - 32 } })
-      .setOrigin(0.5).setPadding(8)
-    this.caughtBackdrop = this.add.rectangle(W / 2, H / 2, 344, 144, C.night0)
-      .setStrokeStyle(2, C.night3).setVisible(false)
-    this.caughtCam = this.add.image(128, H / 2, 'face').setDisplaySize(48, 60).setVisible(false)
-    this.caught = this.add.text(294, H / 2, '', {
-      ...panel, fontSize: '12px', wordWrap: { width: 212 }
-    }).setOrigin(0.5).setVisible(false)
-    this.add.text(W / 2, H - 2, '←→ move  ↑/Space jump  ↑↓ ladder  R restart' + (usingCamera ? '' : '\nB blink  H head  T talk  1 blank  2 smile  3 scream  hold V lose face'), { ...TEXT, align: 'center', color: '#9ec0e8', backgroundColor: '#0e0b1aaa' })
-      .setOrigin(0.5, 1).setPadding(3, 1)
+    this.pause = this.add.text(W / 2, H / 2, '', {
+      ...textStyle(3), align: 'center', backgroundColor: '#0e0b1a', wordWrap: { width: W - 32 }
+    }).setOrigin(0.5).setPadding(8).setVisible(false)
+    this.controls = this.add.text(W / 2, H - 3,
+      'A/D move   Space jump   W/S ladder   R restart   M mute' +
+      (usingCamera ? '' : '\nB blink   H head   T talk   1 blank   2 smile   3 scream   Hold V lose face'), {
+        ...smallText, align: 'center', color: '#9ec0e8', backgroundColor: '#0e0b1a'
+      }).setOrigin(0.5, 1).setPadding(4, 2)
+    this.caughtCam = this.add.image(-112, 7, 'face').setDisplaySize(48, 60)
+    this.reason = this.add.text(24, 0, '', {
+      ...textStyle(3), align: 'center', wordWrap: { width: 218 }
+    }).setOrigin(0.5)
+    this.caught = this.add.container(W / 2, H / 2, [
+      this.add.rectangle(0, 0, 312, 130, C.night0).setStrokeStyle(2, C.gold1),
+      this.add.rectangle(-112, 7, 52, 64, C.night2).setStrokeStyle(1, C.night5),
+      this.caughtCam,
+      this.add.text(24, -39, 'CAUGHT', { ...textStyle(4), color: '#e8b84a' }).setOrigin(0.5),
+      this.reason,
+      this.add.text(24, 34, 'SPACE  back to checkpoint\nR  restart the run', {
+        ...smallText, align: 'center', color: '#9ec0e8'
+      }).setOrigin(0.5)
+    ]).setVisible(false)
   }
 
-  update(): void {
+  update(_time: number, delta: number): void {
     const heist = this.scene.get('Heist') as Heist, s = heist.s, now = this.time.now
     if (!s) return
     const g = this.g.clear()
-    g.fillStyle(C.night0).fillRect(W - 88, 6, 80, 6)
-    g.fillStyle(s.sus > 75 ? C.red2 : s.sus > 40 ? C.gold2 : C.marble4).fillRect(W - 88, 6, 80 * s.sus / 100, 6)
-    g.fillStyle(C.night0).fillRect(8, 6, 60, 4)
-    g.fillStyle(0xff8a5a).fillRect(8, 6, 60 * s.dry / 100, 4)
+    g.fillStyle(C.night0).fillRect(22, 11, 57, 6).fillRect(W - 98, 11, 76, 6)
+    g.fillStyle(s.dry > 70 ? C.red2 : C.moon1).fillRect(23, 12, Math.round(55 * s.dry / 100), 4)
+    g.fillStyle(s.sus > 75 ? C.red2 : s.sus > 40 ? C.gold2 : C.marble4)
+      .fillRect(W - 97, 12, Math.round(74 * s.sus / 100), 4)
+    this.eye.setTexture(artKey('icon', s.dry > 70 ? 'closedEye' : 'eye'))
     const phase = guardOver(s, level, heist.feet)?.g.phase
-    this.monitor.setVisible(phase === 'watch' && !heist.caughtPanel)
+    const watching = phase === 'watch' && !heist.caughtPanel
+    this.monitor.setVisible(watching)
     this.rec.setVisible(Math.floor(now / 400) % 2 === 0)
-    this.title.setText(phase === 'watch' ? 'FREEZE' : phase === 'warn' ? 'He\'s turning...' : 'Sneak').setColor(phase === 'watch' ? '#e8b84a' : '#f2ebde')
-    const ex = exhibitAt(level, heist.feet)
-    this.hint.setText(ex && phase && phase !== 'away' ? `${EXHIBIT_NAME[ex.kind][ex.face]}: hold a ${FACE_WORD[ex.face]}, don't blink` : '')
-    this.msg.setText(heist.msg.until > now ? heist.msg.text : '')
-    for (const [t, until] of heist.labels) if (until < now) heist.labels.delete(t)
-    this.labels.setText([...heist.labels.keys()].map((t) => '● ' + t).join('\n'))
-    this.pause.setVisible(s.paused)
+    this.title.setVisible(watching)
+    if (usingCamera && heist.moved) this.controls.setAlpha(Math.max(0, this.controls.alpha - delta / 550))
+    this.pause.setVisible(s.paused && !heist.caughtPanel)
     if (s.paused) {
       const message = validationMessage(signals.validationCode, signals.validationHint)
-      this.pause.setText(['You stepped off your pedestal: get back in frame', message])
+      this.pause.setText(['Get back in frame', message])
     }
-    this.caughtBackdrop.setVisible(heist.caughtPanel)
-    this.caughtCam.setVisible(heist.caughtPanel)
+    this.controls.setVisible(!heist.caughtPanel)
     this.caught.setVisible(heist.caughtPanel)
     if (heist.caughtPanel) {
       this.caughtCam.setTexture('caughtcam')
-      this.caught.setText(`${this.registry.get('thief') ?? 'The Shadow'} CAUGHT\n${s.reason}\n\nSPACE  back to checkpoint\nR  restart the run`)
-    } else this.caughtCam.setTexture('face')
+      this.reason.setText(s.reason)
+    }
   }
 }
 
@@ -341,15 +436,25 @@ export class Result extends Phaser.Scene {
 
   create(s: State): void {
     this.cameras.main.setOrigin(0).setZoom(SCALE)
-    this.add.text(W / 2, 60, 'ESCAPED', { ...TEXT, fontSize: '32px', color: '#e8b84a' }).setOrigin(0.5)
+    playSound(this, 'escape', 0.33)
+    updateFace(this.game, 'skin', this.time.now)
+    this.add.rectangle(W / 2, H / 2, 328, 222, C.night1).setStrokeStyle(2, C.gold1)
+    this.add.text(W / 2, 49, 'ESCAPED', { ...textStyle(6), color: '#e8b84a' }).setOrigin(0.5)
+    this.add.image(W / 2 + 32, 114, artKey('goldenPainting')).setScale(2.4)
+    addThief(this, W / 2 - 35, 149, 2)
     const mins = Math.floor(s.time / 60), secs = Math.floor(s.time % 60).toString().padStart(2, '0')
-    const lines = [
-      `${this.registry.get('thief') ?? 'The Shadow'} escaped with the painting`,
-      `${mins}:${secs} · caught ${s.catches}x · blinked ${s.blinks}x under the light · closest call ${Math.round(s.peak)}%`,
-      s.blinks === 0 ? 'STONE COLD: zero blinks!' : 'Try for zero blinks: blink before the light hits.'
-    ]
-    this.add.text(W / 2, 110, lines.join('\n\n'), { ...TEXT, align: 'center', wordWrap: { width: W - 40 } }).setOrigin(0.5, 0)
-    this.add.text(W / 2, H - 30, 'Press R to go again', { ...TEXT, color: '#9ec0e8' }).setOrigin(0.5)
-    this.input.keyboard!.once('keydown-R', () => this.scene.start('Heist'))
+    this.add.text(W / 2, 156, [
+      this.registry.get('thief') ?? 'The Shadow',
+      `${mins}:${secs}   Caught ${s.catches}x   Blinks ${s.blinks}x`,
+      `Peak suspicion ${Math.round(s.peak)}%`
+    ], { ...textStyle(3), align: 'center' }).setOrigin(0.5, 0)
+    this.add.text(W / 2, 228, 'R  play again   M  mute', { ...smallText, color: '#9ec0e8' }).setOrigin(0.5)
+    const keyboard = this.input.keyboard!
+    const mute = () => toggleMute(this)
+    keyboard.on('keydown-M', mute)
+    keyboard.once('keydown-R', () => this.scene.start('Heist'))
+    this.events.once('shutdown', () => keyboard.off('keydown-M', mute))
   }
+
+  update(): void { updateFace(this.game, 'skin', this.time.now) }
 }

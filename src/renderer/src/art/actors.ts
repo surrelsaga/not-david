@@ -1,0 +1,54 @@
+import type Phaser from 'phaser'
+import { ICONS } from './icons'
+import { SPRITES, THIEF, THIEF_RECOLOUR, spriteToRGBA, type RecolourMap, type SpriteSet } from './sprites'
+
+export const artKey = (set: string, frame = 'default'): string => `actor-${set}-${frame}`
+export const animKey = (set: string, anim: string): string => `actor-${set}:${anim}`
+
+function register(scene: Phaser.Scene, name: string, set: SpriteSet & {
+  anims?: Readonly<Record<string, readonly string[]>>
+}, recolour?: RecolourMap): void {
+  for (const [frame, grid] of Object.entries(set.frames)) {
+    const key = artKey(name, frame)
+    if (scene.textures.exists(key)) continue
+    const { w, h, data } = spriteToRGBA(grid, set.legend, recolour)
+    const texture = scene.textures.createCanvas(key, w, h)!
+    const pixels = texture.context.createImageData(w, h)
+    pixels.data.set(data)
+    texture.context.putImageData(pixels, 0, 0)
+    texture.refresh()
+  }
+  for (const [anim, frames] of Object.entries(set.anims ?? {})) {
+    const key = animKey(name, anim)
+    if (!scene.anims.exists(key)) scene.anims.create({
+      key,
+      frames: frames.map((frame) => ({ key: artKey(name, frame) })),
+      frameRate: name === 'checkpoint' ? 5 : anim === 'climb' ? 6 : 9,
+      repeat: frames.length === 1 ? 0 : -1
+    })
+  }
+}
+
+export function preloadActors(scene: Phaser.Scene): void {
+  for (const [name, set] of Object.entries({ ...SPRITES, icon: ICONS })) register(scene, name, set)
+  for (const [look, recolour] of Object.entries(THIEF_RECOLOUR)) register(scene, look, THIEF, recolour)
+  registerTallPortrait(scene)
+}
+
+// Extend the portrait canvas so it holds all 36 pixels of live face and body.
+const portraitExtension = 12
+export const portraitHeight = SPRITES.portraitFrame.size.h + portraitExtension
+export const portraitPlaqueY = SPRITES.portraitFrame.plaqueSlot.y + portraitExtension
+
+function registerTallPortrait(scene: Phaser.Scene): void {
+  const frame = SPRITES.portraitFrame
+  const rows = frame.frames.default
+  const seam = 26
+  register(scene, 'tallPortrait', {
+    size: { w: frame.size.w, h: portraitHeight },
+    legend: frame.legend,
+    frames: {
+      default: [...rows.slice(0, seam), ...Array<string>(portraitExtension).fill(rows[seam]), ...rows.slice(seam)]
+    }
+  })
+}

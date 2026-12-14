@@ -1,7 +1,8 @@
 import type Phaser from 'phaser'
-import type { Guard, GuardDef, Level, Rect } from '../game/rules'
+import type { Guard, GuardDef, Level, Pt, Rect } from '../game/rules'
 import { TUNE } from '../game/rules'
 import { hex, PAL, snapToPalette } from './palette'
+import { artKey } from './actors'
 
 const art = {
   masonry: new URL('../assets/env/church-masonry.png', import.meta.url).href,
@@ -13,7 +14,6 @@ const art = {
   chandelier: new URL('../assets/env/castle-chandelier.png', import.meta.url).href,
   door: new URL('../assets/env/castle-door.png', import.meta.url).href,
   banner: new URL('../assets/env/castle-banner.png', import.meta.url).href,
-  crate: new URL('../assets/env/castle-crate.png', import.meta.url).href,
 }
 type Sheet = keyof typeof art
 const sheets = Object.keys(art) as Sheet[]
@@ -157,6 +157,7 @@ export function drawEnvironment(scene: Phaser.Scene, plan: Plan, level: Level): 
     }
   })
 
+  const displayCase = scene.textures.get(artKey('displayCase')).getSourceImage() as HTMLCanvasElement
   visit((x, y, i, col, row) => {
     if (ladders[i]) prop('ladder', x + 1, y, 14, T)
     const top = !ground[i - plan.width] && row > 0
@@ -177,7 +178,12 @@ export function drawEnvironment(scene: Phaser.Scene, plan: Plan, level: Level): 
     }
     if (ground[i] === 4) {
       if (y >= 352 && y < 416) {
-        tile('crate', 0, 0, x, y)
+        // Use a two-tile vitrine when the adjacent tile belongs to this same shelf.
+        let first = col
+        while (first > 0 && ground[i - (col - first) - 1] === 4) first--
+        if ((col - first) % 2) return
+        const w = ground[i + 1] === 4 ? T * 2 : T
+        ctx.drawImage(displayCase, 0, 0, 32, 24, x, y, w, T)
       } else {
         // Modular glass vitrines with timber frames and an object on each shelf.
         fill(PAL.wood0, x, y, T, T)
@@ -250,15 +256,25 @@ export class MuseumLighting {
     scene.add.image(0, 0, OVERLAY).setOrigin(0).setDepth(10)
   }
 
-  draw(states: Guard[]): void {
+  draw(states: Guard[], lanterns: Pt[], painting?: Pt, checkpoint?: Pt): void {
     // Redraw when a phase changes or the warning sweep advances a pixel step.
-    const stamp = states.map((g) => g.phase === 'warn' ? Math.round(g.phaseLeft * 32) : g.phase).join(',')
+    const phases = states.map((g, i) => [
+      g.phase === 'warn' ? Math.round(g.phaseLeft * 32) : g.phase, lanterns[i].x, lanterns[i].y
+    ])
+    const stamp = JSON.stringify([phases, painting, checkpoint])
     if (stamp === this.last) return
     this.last = stamp
     const ctx = this.texture.context
     ctx.clearRect(0, 0, this.ambient.width, this.ambient.height)
     ctx.drawImage(this.ambient, 0, 0)
-    this.guards.forEach((g, i) => this.drawGuard(ctx, g, states[i]))
+    for (const [light, radius, alpha] of [[painting, 42, 0.24], [checkpoint, 24, 0.29]] as const) {
+      if (!light) continue
+      ctx.globalCompositeOperation = 'destination-out'
+      glow(ctx, light.x, light.y, radius, '0,0,0', 0.72)
+      ctx.globalCompositeOperation = 'source-over'
+      glow(ctx, light.x, light.y, radius, '255,224,138', alpha)
+    }
+    this.guards.forEach((g, i) => this.drawGuard(ctx, g, states[i], lanterns[i]))
     for (const r of this.shadows) {
       ctx.clearRect(r.x, r.y, r.w, r.h)
       ctx.fillStyle = 'rgba(14, 11, 26, 0.58)'
@@ -267,11 +283,10 @@ export class MuseumLighting {
     this.texture.refresh()
   }
 
-  private drawGuard(ctx: CanvasRenderingContext2D, guard: GuardDef, state: Guard): void {
+  private drawGuard(ctx: CanvasRenderingContext2D, guard: GuardDef, state: Guard, { x, y }: Pt): void {
     const z = guard.zone, facing = guard.facing
     const progress = state.phase === 'warn' ? 1 - state.phaseLeft / TUNE.warn : 1
     const watch = state.phase === 'watch'
-    const x = guard.x + facing * (state.phase === 'away' ? -6 : 5), y = guard.y - 24
     const end = facing < 0 ? z.x : z.x + z.w
     ctx.save()
     ctx.beginPath()
@@ -300,8 +315,6 @@ export class MuseumLighting {
       ctx.fill()
       glow(ctx, x, y, watch ? 25 : 16, '255,244,214', watch ? 0.68 : 0.29)
     }
-    ctx.fillStyle = watch ? hex(PAL.beam) : hex(PAL.gold1)
-    ctx.fillRect(x - 1, y - 2, 3, 4)
     ctx.restore()
   }
 }
