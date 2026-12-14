@@ -13,7 +13,8 @@ import { endFaceSession } from './face/session'
 import { startSignals } from './signals'
 
 export const uiText = (size: number, color: number = PAL.marble4): Phaser.Types.GameObjects.Text.TextStyle => ({
-  fontFamily: FONT, fontSize: `${16 * size / SCALE}px`, color: hex(color), resolution: SCALE
+  fontFamily: FONT, fontSize: `${16 * size / SCALE}px`, color: hex(color), resolution: SCALE,
+  padding: { bottom: 2 } // m5x7 descenders (g, y, p) get clipped without this
 })
 
 export class Title extends Phaser.Scene {
@@ -65,13 +66,13 @@ export class Title extends Phaser.Scene {
     const notice = this.add.graphics()
     const arrow = this.add.triangle(41, 191, 0, 0, 0, 8, 5, 4, PAL.gold3).setOrigin(0.5)
     const header = this.add.text(50, 191, 'Privacy & consent  (P)', uiText(3, PAL.gold3)).setOrigin(0, 0.5)
-    const status = this.add.text(446, 191, '', uiText(2)).setOrigin(1, 0.5)
     const column = (x: number, title: string, lines: string[]) => [
       this.add.text(x, 203, title, uiText(2, PAL.gold3)),
-      this.add.text(x, 214, lines.map((line) => `- ${line}`), { ...uiText(2), lineSpacing: 1 })
+      // one text per line on whole pixels: multi-line text at a fractional line height spaced the rows unevenly
+      ...lines.map((line, i) => this.add.text(x, 213 + i * 12, `- ${line}`, uiText(2, PAL.marble3)))
     ]
     const box = this.add.graphics()
-    const agreeText = this.add.text(52, 251, "I've read this and agree  (C)", uiText(2)).setOrigin(0, 0.5)
+    const agreeText = this.add.text(52, 254, "I've read this and agree  (C)", uiText(2)).setOrigin(0, 0.5)
     const details = [
       ...column(38, 'Privacy', [
         'This game uses your laptop camera',
@@ -87,18 +88,17 @@ export class Title extends Phaser.Scene {
       box, agreeText
     ]
     const drawBox = (flash = false) => {
-      box.clear().fillStyle(PAL.night0).fillRect(38, 247, 9, 9)
-        .lineStyle(1, flash ? PAL.red2 : PAL.gold2).strokeRect(38.5, 247.5, 8, 8)
-      if (agreed) box.fillStyle(PAL.gold3).fillRect(40, 251, 1, 2).fillRect(41, 252, 1, 2).fillRect(42, 253, 1, 1)
-        .fillRect(43, 252, 1, 1).fillRect(44, 250, 1, 2).fillRect(45, 249, 1, 1)
+      box.clear().fillStyle(PAL.night0).fillRect(38, 250, 9, 9)
+        .lineStyle(1, flash ? PAL.red2 : PAL.gold2).strokeRect(38.5, 250.5, 8, 8)
+      if (agreed) box.fillStyle(PAL.gold3).fillRect(40, 254, 1, 2).fillRect(41, 255, 1, 2).fillRect(42, 256, 1, 1)
+        .fillRect(43, 255, 1, 1).fillRect(44, 253, 1, 2).fillRect(45, 252, 1, 1)
       agreeText.setColor(hex(agreed ? PAL.gold3 : PAL.marble4))
-      status.setText(agreed ? 'Agreed' : 'Read before you play').setColor(hex(agreed ? PAL.gold3 : PAL.moon1))
       menu.setTag(0, agreed ? '' : 'Read privacy first')
     }
     const toggle = (show = !open) => {
       open = show
       notice.clear()
-      drawMuseumFrame(notice, 26, 178, 428, open ? 86 : 26)
+      drawMuseumFrame(notice, 26, 178, 428, open ? 88 : 26)
       arrow.setAngle(open ? 90 : 0)
       for (const item of details) {
         item.setVisible(open).setAlpha(0)
@@ -113,16 +113,16 @@ export class Title extends Phaser.Scene {
       drawBox()
     }
     const flashBox = () => {
-      toggle(true)
+      toggle(false)
       drawBox(true)
       this.tweens.add({ targets: agreeText, x: 55, duration: 50, yoyo: true, repeat: 2, onComplete: () => drawBox() })
     }
     toggle(false)
     drawBox()
     agreeText.setInteractive({ useHandCursor: true }).on('pointerdown', agree)
-    box.setInteractive({ hitArea: new Phaser.Geom.Rectangle(36, 245, 13, 13), hitAreaCallback: Phaser.Geom.Rectangle.Contains, useHandCursor: true })
+    box.setInteractive({ hitArea: new Phaser.Geom.Rectangle(36, 248, 13, 13), hitAreaCallback: Phaser.Geom.Rectangle.Contains, useHandCursor: true })
       .on('pointerdown', agree)
-    for (const target of [arrow, header, status]) target.setInteractive({ useHandCursor: true }).on('pointerdown', () => toggle())
+    for (const target of [arrow, header]) target.setInteractive({ useHandCursor: true }).on('pointerdown', () => toggle())
 
     for (const item of this.children.getChildren().slice(uiStart)) {
       (item as Phaser.GameObjects.Image).setScrollFactor(0).setDepth(Math.max(12, (item as Phaser.GameObjects.Image).depth))
