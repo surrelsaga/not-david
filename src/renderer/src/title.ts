@@ -43,7 +43,6 @@ export class Title extends Phaser.Scene {
 
     const frame = this.add.graphics().setDepth(12)
     drawMuseumFrame(frame, 26, 70, 205, 114)
-    drawMuseumFrame(frame, 26, 188, 428, 74)
     this.add.text(28, 20, 'STATUE HEIST', {
       ...uiText(10, PAL.gold3), stroke: hex(PAL.night0), strokeThickness: 3
     }).setDepth(12)
@@ -57,9 +56,41 @@ export class Title extends Phaser.Scene {
       { label: 'Settings', action: () => { this.scene.pause(); this.scene.launch('Settings', { from: 'Title' }) } },
       { label: 'Quit', action: () => window.close() }
     ], uiText(3))
-    this.add.text(38, 196, 'Solo turns on your camera', uiText(3, PAL.gold3))
-    this.add.text(38, 212, 'Your camera reads your face on this computer only.\nNothing is saved. Nothing is sent.', uiText(3))
-    this.add.text(38, 256, 'Face tracking: Presage SmartSpectra', uiText(2, PAL.moon1)).setOrigin(0, 1)
+    // Privacy + credits disclosure: collapsed by default, ▸ turns to ▾ and the panel opens underneath.
+    const notice = this.add.graphics()
+    const arrow = this.add.triangle(41, 201, 0, 0, 0, 8, 5, 4, PAL.gold3).setOrigin(0.5)
+    const header = this.add.text(50, 201, 'Read before you play', uiText(3, PAL.gold3)).setOrigin(0, 0.5)
+    this.add.text(446, 201, 'Solo turns on your camera  (P)', uiText(2, PAL.moon1)).setOrigin(1, 0.5)
+    const details = [
+      this.add.text(38, 214, [
+        'Your face is read on this computer only.',
+        'No video or photo is saved or sent.',
+        'The Caught Cam lives in memory only.',
+        'Back to title = camera off, face wiped.',
+        'Picking Solo means you agree.'
+      ], { ...uiText(2), lineSpacing: 0 }),
+      this.add.text(250, 214, [
+        'Face tracking: Presage SmartSpectra',
+        'Art: ansimuz, rubberduck (CC0)',
+        'Font: m5x7 by Daniel Linssen',
+        'Sound: Kenney, Fantozzi,',
+        '  SubspaceAudio (CC0)'
+      ], { ...uiText(2, PAL.moon1), lineSpacing: 0 })
+    ]
+    let open = false
+    const toggle = (show = !open) => {
+      open = show
+      notice.clear()
+      drawMuseumFrame(notice, 26, 188, 428, open ? 76 : 26)
+      arrow.setAngle(open ? 90 : 0)
+      for (const text of details) {
+        text.setVisible(open).setAlpha(0)
+        if (open) this.tweens.add({ targets: text, alpha: 1, duration: 160 })
+      }
+    }
+    toggle(false)
+    header.setInteractive({ useHandCursor: true }).on('pointerdown', () => toggle())
+    arrow.setInteractive({ useHandCursor: true }).on('pointerdown', () => toggle())
 
     for (const item of this.children.getChildren().slice(uiStart)) {
       (item as Phaser.GameObjects.Image).setScrollFactor(0).setDepth(Math.max(12, (item as Phaser.GameObjects.Image).depth))
@@ -68,6 +99,7 @@ export class Title extends Phaser.Scene {
       if (key === 'arrowup' || key === 'w') menu.move(-1)
       if (key === 'arrowdown' || key === 's') menu.move(1)
       if (key === 'enter' || key === ' ') menu.activate()
+      if (key === 'p') toggle()
     })
   }
 }
