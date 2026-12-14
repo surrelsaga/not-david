@@ -9,7 +9,7 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "probe": "PROBE=1 electron-vite dev",
-    "map": "node tools/build-map.mjs"
+    "map": "node tools/build-map.mjs && node tools/build-map.mjs maps/tutorial.txt src/renderer/src/maps/tutorial.json"
   },
   "dependencies": {
     "@smartspectra/node-sdk": "^3.5.0",

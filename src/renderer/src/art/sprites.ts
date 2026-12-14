@@ -1050,6 +1050,14 @@ export const DISPLAY_CASE = {
 
 export const SPRITES = {
   thief: THIEF,
+  carriedPainting: {
+    size: { w: 10, h: 8 },
+    legend: { o: 'gold0', g: 'gold2', y: 'gold3', w: 'red0', u: 'moon0', s: 'marble3' },
+    frames: { default: [
+      '.yggggggy.', 'ygwwwwwwgy', 'ggwsswwwgg', 'gguwsuwugg',
+      'gguuuswugg', 'ggwwuuuwgg', 'ogwwwwwwgo', '.oggggggo.'
+    ] }
+  } as SpriteSet,
   beanie: BEANIE,
   guard: GUARD,
   plinth: PLINTH,

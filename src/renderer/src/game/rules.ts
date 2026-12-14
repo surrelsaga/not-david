@@ -5,8 +5,10 @@ export type Phase = 'away' | 'warn' | 'watch'
 export interface Pt { x: number; y: number }
 export interface Rect { x: number; y: number; w: number; h: number }
 export interface Exhibit extends Pt { kind: Kind; face: Face } // y = floor the feet stand on
-export interface GuardDef extends Pt { facing: number; zone: Rect }
-export interface Level { spawn: Pt; exit: Pt; painting: Pt; checkpoints: Pt[]; exhibits: Exhibit[]; guards: GuardDef[]; shadows: Rect[] }
+export const GUARD_CHECKS = ['blink', 'head', 'talk', 'face'] as const
+export type GuardCheck = typeof GUARD_CHECKS[number]
+export interface GuardDef extends Pt { facing: number; zone: Rect; checks?: GuardCheck[] }
+export interface Level { spawn: Pt; exit: Pt; painting?: Pt; checkpoints: Pt[]; exhibits: Exhibit[]; guards: GuardDef[]; shadows: Rect[] }
 
 export const TUNE = {
   away: [2.2, 4.2], warn: 1, watch: [2, 3.8], doubleTake: 2, grace: 0.3,
@@ -88,11 +90,12 @@ export function step(s: State, level: Level, inp: Input, dt: number, rnd = Math.
   s.guards.forEach((g) => tickGuard(g, dt, rnd))
   if (s.sus >= 85 && s.guards.some((g, i) => wasWatching[i] && g.phase === 'away')) ev.push('phew')
 
-  if (!s.loot && near(level.painting, inp, 16, 48)) { s.loot = true; ev.push('loot') }
-  if (s.loot && near(level.exit, inp, TUNE.reach, 8)) { s.over = 'escaped'; return ev }
+  if (level.painting && !s.loot && near(level.painting, inp, 16, 48)) { s.loot = true; ev.push('loot') }
+  if ((!level.painting || s.loot) && near(level.exit, inp, TUNE.reach, 8)) { s.over = 'escaped'; return ev }
   for (const c of level.checkpoints) {
     if (near(c, inp, 12, 8) && (c.x !== s.checkpoint.x || c.y !== s.checkpoint.y || s.loot !== s.checkpoint.loot)) {
-      s.checkpoint = { ...c, loot: s.loot }; ev.push('checkpoint')
+      s.checkpoint = { ...c, loot: s.loot }
+      if (level.painting) ev.push('checkpoint')
     }
   }
 
@@ -100,14 +103,19 @@ export function step(s: State, level: Level, inp: Input, dt: number, rnd = Math.
     const ex = exhibitAt(level, inp), g = lit.g
     if (inp.moving || !ex) return caught(s, ex ? 'You moved in the light' : 'Caught in the open, off any exhibit'), ev
     const bump = (n: number, why: string, e: Event): void => { s.sus = Math.min(100, s.sus + n); s.reason = why; ev.push(e) }
-    if (inp.blink) { s.blinks++; bump(TUNE.blink, 'You blinked', 'blink') }
-    if (inp.headMoved) bump(TUNE.head, 'You moved your head', 'head')
-    if (inp.talkStarted) bump(TUNE.talk, 'You talked', 'talk')
-    if (g.watchT > TUNE.grace && inp.face !== ex.face) {
+    const checks = lit.def.checks ?? GUARD_CHECKS
+    if (checks.includes('blink') && inp.blink) { s.blinks++; bump(TUNE.blink, 'You blinked', 'blink') }
+    if (checks.includes('head') && inp.headMoved) bump(TUNE.head, 'You moved your head', 'head')
+    if (checks.includes('talk') && inp.talkStarted) bump(TUNE.talk, 'You talked', 'talk')
+    if (checks.includes('face') && g.watchT > TUNE.grace && inp.face !== ex.face) {
       bump(TUNE.wrongFacePerSec * dt, `Wrong face: the ${EXHIBIT_NAME[ex.kind][ex.face]} needs a ${FACE_WORD[ex.face]}`, 'wrongFace')
     }
-    s.dry += TUNE.dryPerSec * dt
-    if (s.dry >= 100) { s.dry = 0; s.blinks++; bump(TUNE.blink, 'Your eyes gave in and blinked', 'autoBlink') }
+    if (checks.includes('blink')) {
+      s.dry += TUNE.dryPerSec * dt
+      if (s.dry >= 100) { s.dry = 0; s.blinks++; bump(TUNE.blink, 'Your eyes gave in and blinked', 'autoBlink') }
+    } else {
+      s.dry = Math.max(0, s.dry - TUNE.dryRecoverPerSec * dt)
+    }
     if (!g.doubled && s.sus >= TUNE.doubleTakeAt) { g.doubled = true; g.phaseLeft += TUNE.doubleTake; ev.push('doubleTake') }
     if (s.sus >= 100) caught(s, s.reason)
   } else {
@@ -132,14 +140,19 @@ export function levelFromTiled(map: { layers: { name: string; objects?: TiledObj
   const prop = (o: TiledObject, k: string) => o.properties?.find((p) => p.name === k)?.value as never
   const pt = (o: TiledObject): Pt => ({ x: o.x, y: o.y })
   const one = (t: string) => pt(objs.find((o) => o.type === t)!)
+  const painting = objs.find((o) => o.type === 'painting')
   return {
-    spawn: one('spawn'), exit: one('exit'), painting: one('painting'),
+    spawn: one('spawn'), exit: one('exit'), painting: painting && pt(painting),
     checkpoints: objs.filter((o) => o.type === 'checkpoint').map(pt),
     shadows: objs.filter((o) => o.type === 'shadow').map((o) => ({ x: o.x, y: o.y, w: o.width!, h: o.height! })),
     exhibits: objs.filter((o) => o.type === 'exhibit').map((o) => ({ ...pt(o), kind: prop(o, 'kind'), face: prop(o, 'face') })),
-    guards: objs.filter((o) => o.type === 'guard').map((o) => ({
-      ...pt(o), facing: prop(o, 'facing'), zone: { x: prop(o, 'zx'), y: prop(o, 'zy'), w: prop(o, 'zw'), h: prop(o, 'zh') }
-    }))
+    guards: objs.filter((o) => o.type === 'guard').map((o) => {
+      const checks = o.properties?.find((p) => p.name === 'checks')?.value
+      return {
+        ...pt(o), facing: prop(o, 'facing'), zone: { x: prop(o, 'zx'), y: prop(o, 'zy'), w: prop(o, 'zw'), h: prop(o, 'zh') },
+        checks: typeof checks === 'string' ? GUARD_CHECKS.filter((check) => checks.split(',').includes(check)) : undefined
+      }
+    })
   }
 }
 interface TiledObject { type: string; x: number; y: number; width?: number; height?: number; properties?: { name: string; value: unknown }[] }

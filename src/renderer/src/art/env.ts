@@ -108,6 +108,19 @@ export function drawEnvironment(scene: Phaser.Scene, plan: Plan, level: Level): 
   const shadows = [...level.shadows]
   visit((x, y, i) => {
     switch (decor[i]) {
+      case 9: {
+        const plinth = scene.textures.get(artKey('plinth')).getSourceImage() as HTMLCanvasElement
+        ctx.drawImage(plinth, x + 8 - plinth.width / 2, y + T - plinth.height)
+        lamps.push({ x: x + 8, y: y + 3, radius: 29 })
+        break
+      }
+      case 10: {
+        const post = scene.textures.get(artKey('ropePost')).getSourceImage() as HTMLCanvasElement
+        const rope = scene.textures.get(artKey('ropeSegment')).getSourceImage() as HTMLCanvasElement
+        ctx.drawImage(rope, x, y + T - 12)
+        for (const dx of [0, 15]) ctx.drawImage(post, x + dx - Math.floor(post.width / 2), y + T - post.height)
+        break
+      }
       case 5:
         prop('window', x - 12, y - 19, 40, 102)
         windows.push({ x: x + 8, y: y + 49 })
@@ -256,29 +269,29 @@ export class MuseumLighting {
     scene.add.image(0, 0, OVERLAY).setOrigin(0).setDepth(10)
   }
 
-  draw(states: Guard[], lanterns: Pt[], painting?: Pt, checkpoint?: Pt): void {
+  draw(states: Guard[], lanterns: Pt[], painting?: Pt, checkpoints: Pt[] = []): void {
     // Redraw when a phase changes or the warning sweep advances a pixel step.
     const phases = states.map((g, i) => [
       g.phase === 'warn' ? Math.round(g.phaseLeft * 32) : g.phase, lanterns[i].x, lanterns[i].y
     ])
-    const stamp = JSON.stringify([phases, painting, checkpoint])
+    const stamp = JSON.stringify([phases, painting, checkpoints])
     if (stamp === this.last) return
     this.last = stamp
     const ctx = this.texture.context
     ctx.clearRect(0, 0, this.ambient.width, this.ambient.height)
     ctx.drawImage(this.ambient, 0, 0)
-    for (const [light, radius, alpha] of [[painting, 42, 0.24], [checkpoint, 24, 0.29]] as const) {
-      if (!light) continue
-      ctx.globalCompositeOperation = 'destination-out'
-      glow(ctx, light.x, light.y, radius, '0,0,0', 0.72)
-      ctx.globalCompositeOperation = 'source-over'
-      glow(ctx, light.x, light.y, radius, '255,224,138', alpha)
-    }
     this.guards.forEach((g, i) => this.drawGuard(ctx, g, states[i], lanterns[i]))
     for (const r of this.shadows) {
       ctx.clearRect(r.x, r.y, r.w, r.h)
       ctx.fillStyle = 'rgba(14, 11, 26, 0.58)'
       ctx.fillRect(r.x, r.y, r.w, r.h)
+    }
+    for (const [light, radius, alpha] of [[painting, 42, 0.24] as const, ...checkpoints.map((at) => [at, 24, 0.29] as const)]) {
+      if (!light) continue
+      ctx.globalCompositeOperation = 'destination-out'
+      glow(ctx, light.x, light.y, radius, '0,0,0', 0.72)
+      ctx.globalCompositeOperation = 'source-over'
+      glow(ctx, light.x, light.y, radius, '255,224,138', alpha)
     }
     this.texture.refresh()
   }

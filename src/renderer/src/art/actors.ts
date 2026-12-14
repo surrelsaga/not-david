@@ -11,7 +11,10 @@ function register(scene: Phaser.Scene, name: string, set: SpriteSet & {
   for (const [frame, grid] of Object.entries(set.frames)) {
     const key = artKey(name, frame)
     if (scene.textures.exists(key)) continue
-    const { w, h, data } = spriteToRGBA(grid, set.legend, recolour)
+    // Pick out the outside edge of the dark suit with a single palette pixel.
+    const rim = name === 'thief' ? grid.map((row) => row.replace(/^(\.*)o/, '$1v').replace(/o(\.*)$/, 'v$1')) : grid
+    const legend = name === 'thief' ? { ...set.legend, v: 'night5' as const } : set.legend
+    const { w, h, data } = spriteToRGBA(rim, legend, recolour)
     const texture = scene.textures.createCanvas(key, w, h)!
     const pixels = texture.context.createImageData(w, h)
     pixels.data.set(data)

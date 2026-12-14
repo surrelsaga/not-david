@@ -6,9 +6,12 @@
 //   W  window         L  sconce            B  banner   *  chandelier (all decor)
 //   S  spawn          E  exit           P  painting         C  checkpoint
 //   <  guard looking left               >  guard looking right
-//   s  statue, smile  x  statue, scream
+//   b  left-facing blink guard   t  left-facing talk guard
+//   a  statue, neutral   s  statue, smile   x  statue, scream
+//   U  empty display plinth   r  velvet rope
+//   c  checkpoint lantern on a divider column
 //   p  portrait, smile  n  portrait, neutral (max one per map)  q  portrait, scream
-import { readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 
 const [src = 'maps/grand-hall.txt', out = 'src/renderer/src/maps/grand-hall.json'] = process.argv.slice(2)
 const T = 16
@@ -23,7 +26,8 @@ const layer = (name, gids) => ({
   data: rows.flatMap((r) => [...r].map((c) => (gids[c] ?? 0)))
 })
 
-const EXHIBIT = { s: ['statue', 'happy'], x: ['statue', 'surprise'], p: ['portrait', 'happy'], n: ['portrait', 'neutral'], q: ['portrait', 'surprise'] }
+const CHECKS = { b: 'blink', t: 'talk' }
+const EXHIBIT = { a: ['statue', 'neutral'], s: ['statue', 'happy'], x: ['statue', 'surprise'], p: ['portrait', 'happy'], n: ['portrait', 'neutral'], q: ['portrait', 'surprise'] }
 const props = (o) => Object.entries(o).map(([name, value]) => ({ name, type: typeof value === 'number' ? 'int' : 'string', value }))
 const objects = []
 let id = 1
@@ -35,7 +39,7 @@ const add = (type, c, r, extra = {}, w = 0, h = 0) =>
 function zone(c, r, dir) {
   let top = r
   while (!solid(at(c, top - 1))) top--
-  const wall = (x) => [...Array(r - top + 1)].every((_, i) => solid(at(x, top + i))) || [...Array(r - top + 1)].some((_, i) => at(x, top + i) === '|')
+  const wall = (x) => [...Array(r - top + 1)].every((_, i) => solid(at(x, top + i))) || [...Array(r - top + 1)].some((_, i) => '|c'.includes(at(x, top + i)))
   let end = c
   while (!wall(end + dir)) end += dir
   const x0 = Math.min(c, end), x1 = Math.max(c, end)
@@ -46,8 +50,12 @@ rows.forEach((row, r) => [...row].forEach((ch, c) => {
   if (ch === 'S') add('spawn', c, r)
   else if (ch === 'E') add('exit', c, r)
   else if (ch === 'P') add('painting', c, r)
-  else if (ch === 'C') add('checkpoint', c, r)
-  else if (ch === '<' || ch === '>') { const dir = ch === '<' ? -1 : 1; add('guard', c, r, { facing: dir, ...zone(c, r, dir) }) }
+  else if (ch === 'C' || ch === 'c') add('checkpoint', c, r)
+  else if (ch === '<' || ch === '>' || CHECKS[ch]) {
+    const dir = ch === '>' ? 1 : -1
+    const checks = CHECKS[ch]
+    add('guard', c, r, { facing: dir, ...zone(c, r, dir), ...(checks ? { checks } : {}) })
+  }
   else if (EXHIBIT[ch]) add('exhibit', c, r, { kind: EXHIBIT[ch][0], face: EXHIBIT[ch][1] })
 }))
 
@@ -59,17 +67,20 @@ for (let c = 0; c < W; c++) for (let r = 0; r < H; r++) {
   objects.push({ id: id++, name: '', type: 'shadow', x: c * T, y: r * T, width: T, height: (end - r + 1) * T, rotation: 0, visible: true, properties: [] })
 }
 
+// The tutorial adds two decor-only markers beyond the Hall's tileset.
+const columns = rows.some((row) => /[Ur]/.test(row)) ? 10 : 8
 const neutral = objects.filter((o) => o.properties.some((p) => p.value === 'neutral')).length
 if (neutral > 1) throw new Error(`max one neutral exhibit per map, found ${neutral}`)
 
-writeFileSync(out, JSON.stringify({
+const json = JSON.stringify({
   type: 'map', version: '1.10', tiledversion: '1.11.0', orientation: 'orthogonal', renderorder: 'right-down',
   width: W, height: H, tilewidth: T, tileheight: T, infinite: false, nextlayerid: 5, nextobjectid: id,
-  tilesets: [{ firstgid: 1, name: 'blockout', image: 'blockout.png', imagewidth: 128, imageheight: 16, tilewidth: T, tileheight: T, tilecount: 8, columns: 8, margin: 0, spacing: 0 }],
+  tilesets: [{ firstgid: 1, name: 'blockout', image: 'blockout.png', imagewidth: columns * T, imageheight: 16, tilewidth: T, tileheight: T, tilecount: columns, columns, margin: 0, spacing: 0 }],
   layers: [
     layer('ground', { '#': 1, '=': 4 }), layer('ladders', { H: 2 }),
-    layer('decor', { '|': 3, W: 5, L: 6, B: 7, '*': 8 }),
+    layer('decor', { '|': 3, W: 5, L: 6, B: 7, '*': 8, c: 3, U: 9, r: 10 }),
     { type: 'objectgroup', name: 'objects', x: 0, y: 0, opacity: 1, visible: true, draworder: 'topdown', objects }
   ]
-}))
+})
+if (!existsSync(out) || readFileSync(out, 'utf8') !== json) writeFileSync(out, json)
 console.log(`${out}: ${W}x${H} tiles, ${objects.length} objects`)

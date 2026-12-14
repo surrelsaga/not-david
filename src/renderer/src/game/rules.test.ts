@@ -1,4 +1,5 @@
 import { expect, test } from 'vitest'
+import tutorialMap from '../maps/tutorial.json'
 import map from '../maps/grand-hall.json'
 import { guardOver, levelFromTiled, newState, respawn, step, topFace, TUNE, type Input, type State } from './rules'
 
@@ -75,7 +76,8 @@ test('checkpoint, loot, caught → respawn at checkpoint with loot; exit escapes
   s.guards[g1].phase = 'away'
   const [cpA, cpB] = level.checkpoints
   expect(step(s, level, { ...idle, ...cpA }, 0.01)).toContain('checkpoint')
-  step(s, level, { ...idle, x: level.painting.x, y: level.painting.y + 32 }, 0.01)
+  const painting = level.painting!
+  step(s, level, { ...idle, x: painting.x, y: painting.y + 32 }, 0.01)
   expect(s.loot).toBe(true)
   step(s, level, { ...idle, ...cpB }, 0.01)
   s.over = 'caught'
@@ -101,4 +103,47 @@ test('guardOver prefers the watching guard', () => {
 test('topFace needs a clear winner', () => {
   expect(topFace({ happy: 80, neutral: 10, surprise: 10 })).toBe('happy')
   expect(topFace({ happy: 30, neutral: 35, surprise: 35 })).toBeNull()
+})
+
+const tutorial = levelFromTiled(tutorialMap)
+
+test('blink-only guard ignores talk, head movement, and wrong faces', () => {
+  const s = newState(tutorial)
+  Object.assign(s.guards[0], { phase: 'watch', phaseLeft: 3, watchT: 1 })
+  const input = { ...idle, ...tutorial.exhibits[0], face: 'surprise' as const, talkStarted: true, headMoved: true }
+  expect(step(s, tutorial, input, 0.5)).toEqual([])
+  expect(s.sus).toBe(0)
+  expect(s.dry).toBeGreaterThan(0)
+  expect(step(s, tutorial, { ...input, blink: true }, 0.016)).toEqual(['blink'])
+  step(s, tutorial, { ...input, moving: true }, 0.016)
+  expect(s.over).toBe('caught')
+})
+
+test('talk-only guard ignores blinks and does not dry the eyes', () => {
+  const s = newState(tutorial)
+  Object.assign(s.guards[1], { phase: 'watch', phaseLeft: 6, watchT: 1 })
+  const input = { ...idle, ...tutorial.exhibits[1], blink: true, face: 'neutral' as const }
+  expect(step(s, tutorial, input, 4)).toEqual([])
+  expect(s.dry).toBe(0)
+  expect(s.blinks).toBe(0)
+  expect(step(s, tutorial, { ...input, talkStarted: true }, 0.016)).toEqual(['talk'])
+})
+
+test('the tutorial exit completes a level with no painting', () => {
+  const s = newState(tutorial)
+  expect(tutorial.painting).toBeUndefined()
+  expect(step(s, tutorial, { ...idle, ...tutorial.exit }, 0.016)).toEqual([])
+  expect(s.over).toBe('escaped')
+  expect(s.loot).toBe(false)
+})
+
+test('the Grand Hall exit still requires the painting and guards apply all checks by default', () => {
+  const s = watching()
+  expect(level.guards[g1].checks).toBeUndefined()
+  const noLoot = newState(level)
+  step(noLoot, level, { ...idle, ...level.exit }, 0.016)
+  expect(noLoot.over).toBeNull()
+  expect(step(s, level, {
+    ...idle, face: null, blink: true, headMoved: true, talkStarted: true
+  }, 0.016)).toEqual(['blink', 'head', 'talk', 'wrongFace', 'doubleTake'])
 })

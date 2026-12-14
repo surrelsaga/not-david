@@ -2,11 +2,19 @@ import type { SpriteSet } from './sprites'
 
 export const ICONS = {
   size: { w: 9, h: 9 },
-  legend: { o: 'night0', w: 'marble4', r: 'red2', b: 'moon1', g: 'gold3' },
+  legend: { o: 'night0', w: 'marble4', r: 'red2', b: 'moon1', g: 'gold3', k: 'gold1' },
   frames: {
     eye: [
       '.........', '.........', '..ooooo..', '.owwwwwo.',
       'owwoowwwo', '.owwwwwo.', '..ooooo..', '.........', '.........'
+    ],
+    ear: [
+      '...oooo..', '..oggggo.', '.ogkkggwo', '.ogkokgwo',
+      '.ogokgwo.', '..okgwwo.', '...ogwo..', '...ogwo..', '....oo...'
+    ],
+    face: [
+      '..ggggg..', '.gooooog.', 'gooooooog', 'gowooowog',
+      'gooooooog', 'gowooowog', 'goowwwoog', '.gooooog.', '..ggggg..'
     ],
     closedEye: [
       '.........', '.........', '.........', 'wr.....rw',
