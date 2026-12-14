@@ -1,5 +1,6 @@
 import Phaser from 'phaser'
 import { FONT } from './art/font'
+import { drawMuseumPanel } from './art/panel'
 import { hex, PAL } from './art/palette'
 import { sourceSize, updateFace } from './face/texture'
 import { GUIDE_H, GUIDE_W, PREVIEW_H, PREVIEW_W, ScanFx } from './scan-fx'
@@ -177,54 +178,22 @@ export class Scan extends Phaser.Scene {
       now
     })
 
-    this.status
-      .setText(problem || (!ready ? 'Accessing camera...' : fit ? 'Got you.' : 'Fit your face in the oval'))
-      .setColor(hex(problem ? PAL.red2 : !ready ? PAL.moon1 : fit ? PAL.gold2 : PAL.marble4))
+    const status = problem || (!ready ? 'Accessing camera...' : fit ? 'Got you.' : 'Fit your face in the oval')
+    const statusColor = hex(problem ? PAL.red2 : !ready ? PAL.moon1 : fit ? PAL.gold2 : PAL.marble4)
+    if (this.status.text !== status) this.status.setText(status)
+    if (this.status.style.color !== statusColor) this.status.setColor(statusColor)
 
     const canGo = this.canContinue()
-    const promptColor = canGo
-      ? Math.floor(now / 450) % 2 === 0
-        ? PAL.gold3
-        : PAL.gold2
-      : PAL.moon1
-    this.prompt.setText(canGo ? 'Enter to continue' : 'Hold your face in the oval').setColor(hex(promptColor))
+    const prompt = canGo ? 'Enter to continue' : 'Hold your face in the oval'
+    const promptColor = hex(canGo ? (Math.floor(now / 450) % 2 === 0 ? PAL.gold3 : PAL.gold2) : PAL.moon1)
+    if (this.prompt.text !== prompt) this.prompt.setText(prompt)
+    if (this.prompt.style.color !== promptColor) this.prompt.setColor(promptColor)
   }
 
   private drawChrome(): void {
     const g = this.add.graphics()
-
-    // Dark museum stonework backdrop behind the panel.
-    g.fillStyle(PAL.night0).fillRect(0, 0, W, H)
-    g.fillStyle(PAL.night1)
-    for (let row = 0; row < H; row += 16) {
-      const shift = (row / 16) % 2 === 0 ? 0 : 16
-      for (let col = -shift; col < W; col += 32) {
-        g.fillRect(col + 1, row + 1, 30, 14)
-      }
-    }
-
-    // Main framed museum panel.
-    const px = 12, py = 8, pw = 456, ph = 254
-    g.fillStyle(PAL.night0).fillRect(px - 2, py - 2, pw + 4, ph + 4)
-    g.fillStyle(PAL.night3).fillRect(px, py, pw, ph)
-    g.fillStyle(PAL.night4).fillRect(px, py, pw, 1)
-    g.fillRect(px, py, 1, ph)
-    g.fillStyle(PAL.night1).fillRect(px + 2, py + 2, pw - 4, ph - 4)
-    g.fillStyle(PAL.night0).fillRect(px + 2, py + ph - 3, pw - 4, 1)
-    g.fillRect(px + pw - 3, py + 2, 1, ph - 4)
-
-    // Gold corner studs on main panel.
-    for (const [cx, cy] of [
-      [px, py],
-      [px + pw - 6, py],
-      [px, py + ph - 6],
-      [px + pw - 6, py + ph - 6]
-    ]) {
-      g.fillStyle(PAL.gold0).fillRect(cx, cy, 6, 6)
-      g.fillStyle(PAL.gold1).fillRect(cx + 1, cy + 1, 4, 4)
-      g.fillStyle(PAL.gold2).fillRect(cx + 1, cy + 1, 3, 3)
-      g.fillStyle(PAL.gold3).fillRect(cx + 1, cy + 1, 1, 1)
-    }
+    const px = 12, py = 8, pw = W - 24, ph = H - 16
+    drawMuseumPanel(g, W, H, px, py, pw, ph)
 
     // Header band and divider rule with diamond flourishes.
     g.fillStyle(PAL.night0).fillRect(px + 8, py + 3, pw - 16, 30)
@@ -360,9 +329,11 @@ export class Scan extends Phaser.Scene {
     else if (/^[a-zA-Z0-9 ]$/.test(key) && this.name.length < 12 && !event.ctrlKey && !event.metaKey && !event.altKey) {
       this.name += key
     }
-    if (this.name !== prev) this.playUiTick()
+    if (this.name === prev) return
+    this.playUiTick()
     this.nameEntry.setText(this.name + (this.name.length < 12 ? '_' : ''))
-    this.plaqueName.setText(this.name.trim() || 'The Shadow')
+    const plaque = this.name.trim() || 'The Shadow'
+    if (this.plaqueName.text !== plaque) this.plaqueName.setText(plaque)
   }
 
   private continue(name: string): void {

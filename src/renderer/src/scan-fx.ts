@@ -65,8 +65,11 @@ function insideOval(x: number, y: number): boolean {
 export class ScanFx {
   readonly canvas: HTMLCanvasElement
   private readonly ctx: CanvasRenderingContext2D
-  private readonly scratch: HTMLCanvasElement
-  private readonly scratchCtx: CanvasRenderingContext2D
+  private readonly recLabels: HTMLCanvasElement[]
+  private readonly cameraLabel: HTMLCanvasElement
+  private readonly scanningLabels: HTMLCanvasElement[]
+  private readonly matchLabels: HTMLCanvasElement[]
+  private lastFrame = -1
 
   constructor() {
     this.canvas = document.createElement('canvas')
@@ -77,22 +80,40 @@ export class ScanFx {
     this.ctx = this.canvas.getContext('2d')!
     this.ctx.imageSmoothingEnabled = false
 
-    this.scratch = document.createElement('canvas')
-    this.scratch.width = PREVIEW_W
-    this.scratch.height = 18
-    this.scratchCtx = this.scratch.getContext('2d', { willReadFrequently: true })!
-    this.scratchCtx.imageSmoothingEnabled = false
+    this.recLabels = [PAL.marble4, PAL.marble1].map((color) => this.makeLabel('REC', color))
+    this.cameraLabel = this.makeLabel('CAM-01', PAL.moon1)
+    this.scanningLabels = Array.from({ length: 6 }, (_, step) =>
+      this.makeLabel(`SCANNING${'.'.repeat(step % 3 + 1)}`, step % 2 === 0 ? PAL.gold3 : PAL.gold2)
+    )
+    this.matchLabels = [PAL.gold3, PAL.gold2].map((color) => this.makeLabel('MATCH', color))
   }
 
   render(state: ScanFxState): void {
+    const { now, ready, fit, problem, matchFlash, fitProgress } = state
+    const blocks = fit ? Math.min(8, Math.max(1, Math.ceil(fitProgress * 8))) : 0
+    const flash = matchFlash > 0 ? (matchFlash > 0.7 ? 3 : 1) + Math.floor(now / 140) % 2 : 0
+    const frame = ready
+      ? -2 - ((flash * 2 + Number(problem)) * 9 + (flash ? Number(fit) : blocks))
+      : this.waitingFrame(now)
+    if (frame === this.lastFrame) return
+    this.lastFrame = frame
     const ctx = this.ctx
     ctx.clearRect(0, 0, PREVIEW_W, PREVIEW_H)
 
     if (!state.ready) {
       this.drawWaiting(state.now)
     } else {
-      this.drawReady(state)
+      this.drawReady(state, blocks)
     }
+  }
+
+  private waitingFrame(now: number): number {
+    const flicker = Math.floor(now / 240)
+    const sweep = Math.floor(now / 95) % 48
+    const guide = Math.floor(now / 300) % 42 // 7 dash positions and 6 label variants
+    const rec = Math.floor(now / 450) % 2
+    const meter = Math.floor(now / 180) % 8
+    return (((flicker * 48 + sweep) * 42 + guide) * 2 + rec) * 8 + meter
   }
 
   private drawWaiting(now: number): void {
@@ -155,9 +176,9 @@ export class ScanFx {
       ctx.fillStyle = hex(PAL.gold3)
       ctx.fillRect(23, 7, 1, 1)
     }
-    this.drawPixelText('REC', 30, 5, hex(recOn ? PAL.marble4 : PAL.marble1), 'left', true)
+    ctx.drawImage(this.recLabels[recOn ? 0 : 1], 28, 0)
 
-    this.drawPixelText('CAM-01', 158, 5, hex(PAL.moon1), 'right', true)
+    ctx.drawImage(this.cameraLabel, 160 - this.cameraLabel.width, 0)
     const sigLevel = (Math.floor(now / 300) % 3) + 1
     for (let b = 0; b < 3; b++) {
       const h = (b + 1) * 2
@@ -166,9 +187,7 @@ export class ScanFx {
     }
 
     // Bottom HUD: blinking SCANNING... text + 8-block pixel progress meter.
-    const dotCount = (Math.floor(now / 300) % 3) + 1
-    const scanColor = Math.floor(now / 300) % 2 === 0 ? PAL.gold3 : PAL.gold2
-    this.drawPixelText(`SCANNING${'.'.repeat(dotCount)}`, 20, 130, hex(scanColor), 'left', true)
+    ctx.drawImage(this.scanningLabels[Math.floor(now / 300) % 6], 18, 125)
 
     const filled = (Math.floor(now / 180) % 8) + 1
     this.drawBlockMeter(114, 128, filled, 8, PAL.gold2, PAL.gold3)
@@ -217,9 +236,9 @@ export class ScanFx {
     ctx.fillRect(181, barY, 2, 2)
   }
 
-  private drawReady(state: ScanFxState): void {
+  private drawReady(state: ScanFxState, blocks: number): void {
     const ctx = this.ctx
-    const { fit, fitProgress, problem, matchFlash, now } = state
+    const { fit, problem, matchFlash, now } = state
 
     // Subtle scanline texture only when match flashes, otherwise keep preview clear.
     if (matchFlash > 0.7) {
@@ -239,7 +258,7 @@ export class ScanFx {
     const pipColor = fit || matchFlash > 0 ? PAL.gold3 : problem ? PAL.red2 : PAL.gold2
     this.drawBrackets(bracketColor, pipColor, fit || matchFlash > 0)
 
-    this.drawPixelText('CAM-01', 171, 6, hex(PAL.moon1), 'right', true)
+    ctx.drawImage(this.cameraLabel, 173 - this.cameraLabel.width, 1)
 
     // Short "MATCH" flash badge upon SDK ready.
     if (matchFlash > 0) {
@@ -257,14 +276,13 @@ export class ScanFx {
       ctx.fillRect(bx + 60, by + 2, 2, 2)
       ctx.fillRect(bx + 2, by + 12, 2, 2)
       ctx.fillRect(bx + 60, by + 12, 2, 2)
-      const labelColor = Math.floor(now / 140) % 2 === 0 ? PAL.gold3 : PAL.gold2
-      this.drawPixelText('MATCH', CX, by + 5, hex(labelColor), 'center', true)
+      const label = this.matchLabels[Math.floor(now / 140) % 2]
+      ctx.drawImage(label, Math.round(CX - label.width / 2), by)
       return
     }
 
     // 1s fit-lock meter below the oval when face fits.
     if (fit) {
-      const blocks = Math.min(8, Math.max(1, Math.ceil(fitProgress * 8)))
       this.drawBlockMeter(CX - 29, 130, blocks, 8, PAL.gold2, PAL.gold3)
     }
   }
@@ -362,67 +380,30 @@ export class ScanFx {
     }
   }
 
-  private drawPixelText(
-    text: string,
-    x: number,
-    y: number,
-    colorHex: string,
-    align: 'left' | 'center' | 'right',
-    shadow: boolean
-  ): void {
-    const sctx = this.scratchCtx
-    sctx.clearRect(0, 0, this.scratch.width, this.scratch.height)
-    sctx.font = `16px "${FONT}", monospace`
-    sctx.textBaseline = 'alphabetic'
-    sctx.textAlign = 'left'
-    const measured = Math.ceil(sctx.measureText(text).width)
-    const w = Math.min(this.scratch.width, Math.max(1, measured + 4))
-    const h = this.scratch.height
-    sctx.fillStyle = '#ffffff'
-    sctx.fillText(text, 2, 12)
-
-    const img = sctx.getImageData(0, 0, w, h)
-    const data = img.data
-    const mask = new Uint8Array(w * h)
-    for (let i = 0; i < mask.length; i++) {
-      mask[i] = data[i * 4 + 3] >= 110 ? 1 : 0
-    }
-
-    const drawX =
-      align === 'center'
-        ? Math.round(x - measured / 2) - 2
-        : align === 'right'
-          ? Math.round(x - measured) - 2
-          : Math.round(x) - 2
-    const drawY = Math.round(y) - 5
-
-    if (shadow) {
-      const [sr, sg, sb] = rgb(PAL.night0)
-      this.blitMask(img, mask, sr, sg, sb)
-      this.ctx.drawImage(this.scratch, 0, 0, w, h, drawX, drawY + 1, w, h)
-    }
-
-    const parsed = Number.parseInt(colorHex.slice(1), 16)
-    this.blitMask(img, mask, (parsed >> 16) & 0xff, (parsed >> 8) & 0xff, parsed & 0xff)
-    this.ctx.drawImage(this.scratch, 0, 0, w, h, drawX, drawY, w, h)
-  }
-
-  private blitMask(img: ImageData, mask: Uint8Array, r: number, g: number, b: number): void {
-    const data = img.data
-    for (let i = 0; i < mask.length; i++) {
-      const idx = i * 4
-      if (mask[i]) {
-        data[idx] = r
-        data[idx + 1] = g
-        data[idx + 2] = b
-        data[idx + 3] = 255
-      } else {
-        data[idx] = 0
-        data[idx + 1] = 0
-        data[idx + 2] = 0
-        data[idx + 3] = 0
+  private makeLabel(text: string, color: number): HTMLCanvasElement {
+    const label = document.createElement('canvas')
+    const ctx = label.getContext('2d', { willReadFrequently: true })!
+    const font = `16px "${FONT}", monospace`
+    ctx.font = font
+    label.width = Math.ceil(ctx.measureText(text).width) + 4
+    label.height = 19
+    ctx.font = font
+    ctx.fillText(text, 2, 12)
+    const image = ctx.getImageData(0, 0, label.width, label.height)
+    const mask = image.data.slice()
+    for (let y = 0; y < label.height; y++) {
+      for (let x = 0; x < label.width; x++) {
+        const i = (y * label.width + x) * 4
+        const ink = mask[i + 3] >= 110
+        const shadow = y > 0 && mask[i + 3 - label.width * 4] >= 110
+        const rgb = ink ? color : PAL.night0
+        image.data[i] = rgb >> 16
+        image.data[i + 1] = (rgb >> 8) & 255
+        image.data[i + 2] = rgb & 255
+        image.data[i + 3] = ink || shadow ? 255 : 0
       }
     }
-    this.scratchCtx.putImageData(img, 0, 0)
+    ctx.putImageData(image, 0, 0)
+    return label
   }
 }

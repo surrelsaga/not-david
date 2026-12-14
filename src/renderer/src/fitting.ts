@@ -1,11 +1,14 @@
 import Phaser from 'phaser'
 import { W, H, SCALE } from './scenes'
+import { FONT } from './art/font'
+import { drawMuseumPanel } from './art/panel'
+import { hex, PAL } from './art/palette'
 import { signals, type HeadPose } from './signals'
 import { validationMessage } from './signals/messages'
 
 const FIT_MS = 8000
 const BAR_WIDTH = 224
-const TEXT = { fontFamily: 'monospace', fontSize: '10px', color: '#f2ebde', align: 'center', resolution: SCALE }
+const TEXT = { fontFamily: FONT, fontSize: `${48 / SCALE}px`, color: hex(PAL.marble4), align: 'center', resolution: SCALE }
 
 export class Fitting extends Phaser.Scene {
   private elapsed = 0
@@ -26,13 +29,20 @@ export class Fitting extends Phaser.Scene {
     this.fitted = false
     this.enter = this.input.keyboard!.addKey('ENTER')
 
-    this.add.rectangle(W / 2, H / 2, 326, 176, 0x1a1530).setStrokeStyle(1, 0x3a3260)
-    this.add.text(W / 2, 83, 'Disguise fitting', { ...TEXT, fontSize: '22px', color: '#e8b84a' }).setOrigin(0.5)
-    this.add.text(W / 2, 121, 'Sit still with a relaxed, blank face.\nLook at the screen.', TEXT).setOrigin(0.5)
-    this.add.rectangle(W / 2, 151, BAR_WIDTH, 8, 0x3a3260)
-    this.bar = this.add.rectangle((W - BAR_WIDTH) / 2, 151, 0, 8, 0xe8b84a).setOrigin(0, 0.5)
-    this.status = this.add.text(W / 2, 171, '', { ...TEXT, wordWrap: { width: 300 } }).setOrigin(0.5, 0)
-    this.add.text(W / 2, 205, 'Enter to skip', { ...TEXT, fontSize: '8px', color: '#9ec0e8' }).setOrigin(0.5)
+    const center = W / 2
+    const title = { ...TEXT, fontSize: `${96 / SCALE}px` }
+    drawMuseumPanel(this.add.graphics(), W, H, center - 163, H / 2 - 88, 326, 176)
+    this.add.text(center, 78, 'Disguise fitting', { ...title, color: hex(PAL.night0) }).setOrigin(0.5)
+    this.add.text(center, 77, 'Disguise fitting', { ...title, color: hex(PAL.gold2) }).setOrigin(0.5)
+    this.add.text(center, 112, 'Sit still with a relaxed, blank face.\nLook at the screen.', TEXT).setOrigin(0.5)
+    this.add.rectangle(center, 146, BAR_WIDTH + 2, 10, PAL.night0).setStrokeStyle(1, PAL.night5)
+    this.bar = this.add.rectangle((W - BAR_WIDTH) / 2, 146, 0, 8, PAL.gold2).setOrigin(0, 0.5)
+    this.status = this.add.text(center, 165, '', { ...TEXT, wordWrap: { width: 290 } }).setOrigin(0.5, 0)
+    this.add.text(center, 202, 'Enter to skip', { ...TEXT, fontSize: `${32 / SCALE}px`, color: hex(PAL.moon1) }).setOrigin(0.5)
+  }
+
+  private showStatus(text: string): void {
+    if (this.status.text !== text) this.status.setText(text)
   }
 
   update(_time: number, delta: number): void {
@@ -45,15 +55,15 @@ export class Fitting extends Phaser.Scene {
     if (this.fitted) return
 
     if (!signals.ready) {
-      this.status.setText('Starting camera…')
+      this.showStatus('Starting camera…')
       return
     }
     if (signals.validationCode !== 0 || !head) {
-      this.status.setText(validationMessage(signals.validationCode, signals.validationHint) || validationMessage(1, ''))
+      this.showStatus(validationMessage(signals.validationCode, signals.validationHint) || validationMessage(1, ''))
       return
     }
 
-    this.status.setText('Hold that pose…')
+    this.showStatus('Hold that pose…')
     this.elapsed = Math.min(FIT_MS, this.elapsed + delta)
     this.bar.setSize(BAR_WIDTH * this.elapsed / FIT_MS, 8)
     this.samples++
@@ -68,7 +78,7 @@ export class Fitting extends Phaser.Scene {
       size: this.total.size / this.samples
     })
     this.fitted = true
-    this.status.setText('Disguise fitted!')
+    this.showStatus('Disguise fitted!')
     this.time.delayedCall(650, () => this.scene.start('Heist'))
   }
 }

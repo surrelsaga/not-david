@@ -1,8 +1,9 @@
 import type Phaser from 'phaser'
-import type { Guard, GuardDef, Level, Pt, Rect } from '../game/rules'
+import type { GuardDef, Level, Rect, State } from '../game/rules'
 import { TUNE } from '../game/rules'
 import { hex, PAL, snapToPalette } from './palette'
 import { artKey } from './actors'
+import { CHECKPOINT, GOLDEN_PAINTING, GUARD } from './sprites'
 
 const art = {
   masonry: new URL('../assets/env/church-masonry.png', import.meta.url).href,
@@ -56,7 +57,7 @@ function registerSheets(scene: Phaser.Scene): void {
 type Layer = { name: string; data?: number[] }
 type Plan = { width: number; height: number; layers: Layer[] }
 
-export function drawEnvironment(scene: Phaser.Scene, plan: Plan, level: Level): MuseumLighting {
+export function drawEnvironment(scene: Phaser.Scene, plan: Plan, level: Level, viewWidth: number, viewHeight: number): MuseumLighting {
   registerSheets(scene)
   const width = plan.width * T, height = plan.height * T
   const getLayer = (name: string) => plan.layers.find((layer) => layer.name === name)!.data!
@@ -132,11 +133,13 @@ export function drawEnvironment(scene: Phaser.Scene, plan: Plan, level: Level): 
       case 7:
         prop('banner', x - 2, y, 20, 42)
         break
-      case 8:
-        fill(PAL.marble0, x + 7, y - 16, 2, 22)
-        prop('chandelier', x - 19, y + 5, 54, 55)
-        lamps.push({ x: x + 8, y: y + 23, radius: 37 })
-        break
+    }
+  })
+  visit((x, y, i) => {
+    if (decor[i] === 8) {
+      fill(PAL.marble0, x + 7, y - 16, 2, 22)
+      prop('chandelier', x - 19, y + 5, 54, 55)
+      lamps.push({ x: x + 8, y: y + 23, radius: 37 })
     }
   })
   const { exit } = level
@@ -195,25 +198,26 @@ export function drawEnvironment(scene: Phaser.Scene, plan: Plan, level: Level): 
         let first = col
         while (first > 0 && ground[i - (col - first) - 1] === 4) first--
         if ((col - first) % 2) return
-        const w = ground[i + 1] === 4 ? T * 2 : T
-        ctx.drawImage(displayCase, 0, 0, 32, 24, x, y, w, T)
-      } else {
-        // Modular glass vitrines with timber frames and an object on each shelf.
-        fill(PAL.wood0, x, y, T, T)
-        fill(PAL.wood2, x, y + 1, T, 1)
-        fill(PAL.guard1, x + 2, y + 3, T - 3, 10)
-        fill(PAL.night2, x + 3, y + 5, T - 5, 8)
-        fill(PAL.moon0, x + 3, y + 4, 1, 4)
-        fill(PAL.gold0, x + 7, y + 10, 5, 3)
-        fill(PAL.marble1, x + 8, y + 7, 3, 4)
-        fill(PAL.wood2, x, y + 13, T, 2)
-        if (top) fill(PAL.marble1, x, y, T, 1)
+        if (col + 1 < plan.width && ground[i + 1] === 4) {
+          ctx.drawImage(displayCase, 0, 0, 32, 24, x, y, T * 2, T)
+          return
+        }
       }
+      // Modular glass vitrines with timber frames and an object on each shelf.
+      fill(PAL.wood0, x, y, T, T)
+      fill(PAL.wood2, x, y + 1, T, 1)
+      fill(PAL.guard1, x + 2, y + 3, T - 3, 10)
+      fill(PAL.night2, x + 3, y + 5, T - 5, 8)
+      fill(PAL.moon0, x + 3, y + 4, 1, 4)
+      fill(PAL.gold0, x + 7, y + 10, 5, 3)
+      fill(PAL.marble1, x + 8, y + 7, 3, 4)
+      fill(PAL.wood2, x, y + 13, T, 2)
+      if (top) fill(PAL.marble1, x, y, T, 1)
     }
   })
   hall.refresh()
   scene.add.image(0, 0, HALL).setOrigin(0)
-  const light = new MuseumLighting(scene, width, height, level.guards, shadows, windows, lamps)
+  const light = new MuseumLighting(scene, width, height, viewWidth, viewHeight, level, shadows, windows, lamps)
   scene.events.once('shutdown', () => {
     scene.textures.remove(HALL)
     scene.textures.remove(OVERLAY)
@@ -228,22 +232,45 @@ function polygon(ctx: CanvasRenderingContext2D, points: number[]): void {
   ctx.closePath()
 }
 
-function glow(ctx: CanvasRenderingContext2D, x: number, y: number, r: number, color: string, alpha: number): void {
+function glowGradient(ctx: CanvasRenderingContext2D, x: number, y: number, r: number, color: string, alpha: number): CanvasGradient {
   const gradient = ctx.createRadialGradient(x, y, 0, x, y, r)
   gradient.addColorStop(0, `rgba(${color}, ${alpha})`)
   gradient.addColorStop(1, `rgba(${color}, 0)`)
-  ctx.fillStyle = gradient
+  return gradient
+}
+
+function glow(ctx: CanvasRenderingContext2D, x: number, y: number, r: number, color: string, alpha: number): void {
+  ctx.fillStyle = glowGradient(ctx, x, y, r, color, alpha)
   ctx.fillRect(x - r, y - r, r * 2, r * 2)
 }
+
+type Glow = Rect & { color: CanvasGradient }
+type Accent = Glow & { cutout: CanvasGradient; visible: boolean }
+type Lantern = { x: number; y: number; end: number; glow: Glow; beam: CanvasGradient }
+type GuardLight = { guard: GuardDef; away: Lantern; warn: Lantern; watch: Lantern; frame: number }
+const WARN_STEPS = 32
+const AWAY = WARN_STEPS + 1
+const WATCH = AWAY + 1
+const HIDDEN = -1
 
 export class MuseumLighting {
   private readonly ambient: HTMLCanvasElement
   private readonly texture: Phaser.Textures.CanvasTexture
-  private last = ''
+  private readonly image: Phaser.GameObjects.Image
+  private readonly lanterns: GuardLight[]
+  private readonly painting?: Accent
+  private readonly checkpoints: Accent[]
+  private left = Infinity
+  private top = Infinity
+  private viewLeft = 0
+  private viewTop = 0
+  private viewRight = 0
+  private viewBottom = 0
 
   constructor(
     scene: Phaser.Scene, width: number, height: number,
-    private readonly guards: GuardDef[], private readonly shadows: Rect[],
+    private readonly viewWidth: number, private readonly viewHeight: number,
+    level: Level, private readonly shadows: Rect[],
     windows: { x: number; y: number }[], lamps: { x: number; y: number; radius: number }[]
   ) {
     this.ambient = document.createElement('canvas')
@@ -265,69 +292,152 @@ export class MuseumLighting {
       ctx.fill()
     }
     for (const l of lamps) glow(ctx, l.x, l.y, l.radius, '232,184,74', 0.16)
-    this.texture = scene.textures.createCanvas(OVERLAY, width, height)!
-    scene.add.image(0, 0, OVERLAY).setOrigin(0).setDepth(10)
+    this.texture = scene.textures.createCanvas(OVERLAY, viewWidth, viewHeight)!
+    this.image = scene.add.image(0, 0, OVERLAY).setOrigin(0).setDepth(10)
+
+    const surface = this.texture.context
+    const makeGlow = (x: number, y: number, r: number, color: string, alpha: number): Glow => ({
+      x: x - r, y: y - r, w: r * 2, h: r * 2, color: glowGradient(surface, x, y, r, color, alpha)
+    })
+    const accent = (x: number, y: number, r: number, alpha: number): Accent => ({
+      ...makeGlow(x, y, r, '255,224,138', alpha),
+      cutout: glowGradient(surface, x, y, r, '0,0,0', 0.72), visible: false
+    })
+    if (level.painting) this.painting = accent(level.painting.x, level.painting.y - GOLDEN_PAINTING.size.h / 2, 42, 0.24)
+    this.checkpoints = level.checkpoints.map((c) => accent(c.x, c.y - CHECKPOINT.size.h + CHECKPOINT.light.y, 24, 0.29))
+
+    this.lanterns = level.guards.map((guard) => {
+      const makeLantern = (anim: 'stand' | 'turn' | 'watch', facing: number): Lantern => {
+        const pin = GUARD.lantern[anim]
+        const x = guard.x - GUARD.size.w / 2 + (facing < 0 ? GUARD.size.w - 1 - pin.x : pin.x)
+        const y = guard.y - GUARD.size.h + pin.y
+        const end = facing < 0 ? guard.zone.x : guard.zone.x + guard.zone.w
+        const watch = anim === 'watch'
+        const beam = surface.createLinearGradient(x, y, end === x ? end + facing : end, y)
+        beam.addColorStop(0, watch ? 'rgba(255,240,160,0.48)' : 'rgba(255,240,160,0.19)')
+        beam.addColorStop(1, watch ? 'rgba(232,184,74,0.26)' : 'rgba(232,184,74,0.06)')
+        const glow = anim === 'stand' ? makeGlow(x, y, 12, '232,184,74', 0.23)
+          : makeGlow(x, y, watch ? 25 : 16, '255,244,214', watch ? 0.68 : 0.29)
+        return { x, y, end, glow, beam }
+      }
+      return { guard, away: makeLantern('stand', -guard.facing), warn: makeLantern('turn', guard.facing),
+        watch: makeLantern('watch', guard.facing), frame: HIDDEN }
+    })
   }
 
-  draw(states: Guard[], lanterns: Pt[], painting?: Pt, checkpoints: Pt[] = []): void {
-    // Redraw when a phase changes or the warning sweep advances a pixel step.
-    const phases = states.map((g, i) => [
-      g.phase === 'warn' ? Math.round(g.phaseLeft * 32) : g.phase, lanterns[i].x, lanterns[i].y
-    ])
-    const stamp = JSON.stringify([phases, painting, checkpoints])
-    if (stamp === this.last) return
-    this.last = stamp
+  draw(camera: Phaser.Cameras.Scene2D.Camera, state: State, level: Level, passed?: ReadonlySet<number>): void {
+    // PRE_RENDER runs after Phaser updates follow scroll. Use exact view edges rather than
+    // the camera's rounded worldView, and keep the texture on the world pixel grid.
+    const dx = camera.width * camera.originX * (1 - 1 / camera.zoomX)
+    const dy = camera.height * camera.originY * (1 - 1 / camera.zoomY)
+    this.viewLeft = camera.scrollX + dx
+    this.viewTop = camera.scrollY + dy
+    this.viewRight = this.viewLeft + camera.width / camera.zoomX
+    this.viewBottom = this.viewTop + camera.height / camera.zoomY
+    const left = Math.floor(this.viewLeft), top = Math.floor(this.viewTop)
+    let dirty = left !== this.left || top !== this.top
+
+    for (let i = 0; i < this.lanterns.length; i++) {
+      const light = this.lanterns[i], g = state.guards[i]
+      let frame = g.phase === 'away' ? AWAY : g.phase === 'watch' ? WATCH
+        : Math.round((1 - g.phaseLeft / TUNE.warn) * WARN_STEPS)
+      if (!this.guardVisible(light, frame)) frame = HIDDEN
+      if (frame !== light.frame) { light.frame = frame; dirty = true }
+    }
+    if (this.painting && this.showAccent(this.painting, !state.loot)) dirty = true
+    for (let i = 0; i < this.checkpoints.length; i++) {
+      const c = level.checkpoints[i]
+      const on = passed ? passed.has(i) : c.x === state.checkpoint.x && c.y === state.checkpoint.y
+      if (this.showAccent(this.checkpoints[i], on)) dirty = true
+    }
+    if (!dirty) return
+
+    this.left = left
+    this.top = top
+    this.image.setPosition(left, top)
     const ctx = this.texture.context
-    ctx.clearRect(0, 0, this.ambient.width, this.ambient.height)
-    ctx.drawImage(this.ambient, 0, 0)
-    this.guards.forEach((g, i) => this.drawGuard(ctx, g, states[i], lanterns[i]))
+    ctx.clearRect(0, 0, this.viewWidth, this.viewHeight)
+    // Static wall lights are baked once. Copy only the viewport's portion.
+    ctx.drawImage(this.ambient, left, top, this.viewWidth, this.viewHeight, 0, 0, this.viewWidth, this.viewHeight)
+    ctx.setTransform(1, 0, 0, 1, -left, -top)
+    for (const light of this.lanterns) {
+      const { frame } = light
+      if (frame !== HIDDEN) this.drawGuard(ctx, light.guard.zone,
+        frame === AWAY ? light.away : frame === WATCH ? light.watch : light.warn, frame)
+    }
     for (const r of this.shadows) {
+      if (r.x >= left + this.viewWidth || r.x + r.w <= left || r.y >= top + this.viewHeight || r.y + r.h <= top) continue
       ctx.clearRect(r.x, r.y, r.w, r.h)
       ctx.fillStyle = 'rgba(14, 11, 26, 0.58)'
       ctx.fillRect(r.x, r.y, r.w, r.h)
     }
-    for (const [light, radius, alpha] of [[painting, 42, 0.24] as const, ...checkpoints.map((at) => [at, 24, 0.29] as const)]) {
-      if (!light) continue
-      ctx.globalCompositeOperation = 'destination-out'
-      glow(ctx, light.x, light.y, radius, '0,0,0', 0.72)
-      ctx.globalCompositeOperation = 'source-over'
-      glow(ctx, light.x, light.y, radius, '255,224,138', alpha)
-    }
+    if (this.painting?.visible) this.drawAccent(ctx, this.painting)
+    for (const light of this.checkpoints) if (light.visible) this.drawAccent(ctx, light)
+    ctx.resetTransform()
     this.texture.refresh()
   }
 
-  private drawGuard(ctx: CanvasRenderingContext2D, guard: GuardDef, state: Guard, { x, y }: Pt): void {
-    const z = guard.zone, facing = guard.facing
-    const progress = state.phase === 'warn' ? 1 - state.phaseLeft / TUNE.warn : 1
-    const watch = state.phase === 'watch'
-    const end = facing < 0 ? z.x : z.x + z.w
+  private intersects(left: number, top: number, right: number, bottom: number): boolean {
+    return left < this.viewRight && right > this.viewLeft && top < this.viewBottom && bottom > this.viewTop
+  }
+
+  private guardVisible(light: GuardLight, frame: number): boolean {
+    const z = light.guard.zone
+    if (frame === WATCH) return this.intersects(z.x, z.y, z.x + z.w, z.y + z.h)
+    const { x, y, end, glow } = frame === AWAY ? light.away : light.warn
+    const far = frame === AWAY ? x : x + (end - x) * frame / WARN_STEPS
+    const spread = frame === AWAY ? 0 : frame / WARN_STEPS * 0.78 * z.h
+    return this.intersects(
+      Math.max(z.x, Math.min(glow.x, far)), Math.max(z.y, Math.min(glow.y, y - spread * 0.62)),
+      Math.min(z.x + z.w, Math.max(glow.x + glow.w, far)), Math.min(z.y + z.h, Math.max(glow.y + glow.h, y + spread * 0.56))
+    )
+  }
+
+  private showAccent(light: Accent, on: boolean): boolean {
+    const visible = on && this.intersects(light.x, light.y, light.x + light.w, light.y + light.h)
+    if (visible === light.visible) return false
+    light.visible = visible
+    return true
+  }
+
+  private drawAccent(ctx: CanvasRenderingContext2D, light: Accent): void {
+    ctx.globalCompositeOperation = 'destination-out'
+    ctx.fillStyle = light.cutout
+    ctx.fillRect(light.x, light.y, light.w, light.h)
+    ctx.globalCompositeOperation = 'source-over'
+    ctx.fillStyle = light.color
+    ctx.fillRect(light.x, light.y, light.w, light.h)
+  }
+
+  private drawGuard(ctx: CanvasRenderingContext2D, z: Rect, { x, y, end, glow, beam }: Lantern, frame: number): void {
     ctx.save()
     ctx.beginPath()
     ctx.rect(z.x, z.y, z.w, z.h)
     ctx.clip()
-    if (state.phase === 'away') {
-      glow(ctx, x, y, 12, '232,184,74', 0.23)
-    } else {
-      // Lightly wash the whole zone, then cut the main cone out of the night overlay.
+    if (frame !== AWAY) {
+      const watch = frame === WATCH
+      const progress = watch ? 1 : frame / WARN_STEPS
       if (watch) {
         ctx.fillStyle = 'rgba(232,184,74,0.07)'
         ctx.fillRect(z.x, z.y, z.w, z.h)
       }
       const far = x + (end - x) * progress
       const spread = (watch ? 1 : progress * 0.78) * z.h
-      const points = [x, y - 2, far, y - spread * 0.62, far, y + spread * 0.56, x, y + 3]
-      polygon(ctx, points)
+      ctx.beginPath()
+      ctx.moveTo(x, y - 2)
+      ctx.lineTo(far, y - spread * 0.62)
+      ctx.lineTo(far, y + spread * 0.56)
+      ctx.lineTo(x, y + 3)
+      ctx.closePath()
       ctx.globalCompositeOperation = 'destination-out'
-      ctx.fillStyle = `rgba(0,0,0,${watch ? 0.96 : 0.32})`
+      ctx.fillStyle = watch ? 'rgba(0,0,0,0.96)' : 'rgba(0,0,0,0.32)'
       ctx.fill()
       ctx.globalCompositeOperation = 'source-over'
-      const beam = ctx.createLinearGradient(x, y, end === x ? end + facing : end, y)
-      beam.addColorStop(0, `rgba(255,240,160,${watch ? 0.48 : 0.19})`)
-      beam.addColorStop(1, `rgba(232,184,74,${watch ? 0.26 : 0.06})`)
       ctx.fillStyle = beam
       ctx.fill()
-      glow(ctx, x, y, watch ? 25 : 16, '255,244,214', watch ? 0.68 : 0.29)
     }
+    ctx.fillStyle = glow.color
+    ctx.fillRect(glow.x, glow.y, glow.w, glow.h)
     ctx.restore()
   }
 }

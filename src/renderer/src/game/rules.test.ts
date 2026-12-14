@@ -1,7 +1,7 @@
 import { expect, test } from 'vitest'
 import tutorialMap from '../maps/tutorial.json'
 import map from '../maps/grand-hall.json'
-import { guardOver, levelFromTiled, newState, respawn, step, topFace, TUNE, type Input, type State } from './rules'
+import { LESSON_AWAY, guardOver, levelFromTiled, newState, respawn, step, topFace, TUNE, type Input, type State } from './rules'
 
 const level = levelFromTiled(map)
 const ex = level.exhibits.find((e) => e.y === level.spawn.y)! // first exhibit on floor 1
@@ -146,4 +146,22 @@ test('the Grand Hall exit still requires the painting and guards apply all check
   expect(step(s, level, {
     ...idle, face: null, blink: true, headMoved: true, talkStarted: true
   }, 0.016)).toEqual(['blink', 'head', 'talk', 'wrongFace', 'doubleTake'])
+})
+
+test('jumping across a tutorial divider saves its checkpoint and starts its guard', () => {
+  const lesson = levelFromTiled(tutorialMap)
+  const s = newState(lesson)
+  s.guards.forEach((guard) => { guard.phaseLeft = Infinity })
+  const entrance = lesson.checkpoints[0]
+  const airborne = { ...idle, x: entrance.x, y: entrance.y - 48, moving: true }
+
+  step(s, lesson, { ...airborne, x: entrance.x - 1 }, 0.016, undefined, entrance.x - 2)
+  expect(s.checkpoint).toMatchObject(lesson.spawn)
+  expect(s.guards[0].phaseLeft).toBe(Infinity)
+  step(s, lesson, airborne, 0.016, undefined, entrance.x - 1)
+  expect(s.checkpoint).toMatchObject(entrance)
+  expect(s.guards[0].phaseLeft).toBe(LESSON_AWAY)
+  expect(s.guards[1].phaseLeft).toBe(Infinity)
+  step(s, lesson, { ...airborne, x: entrance.x + 1 }, LESSON_AWAY, undefined, entrance.x)
+  expect(s.guards[0].phase).toBe('warn')
 })

@@ -17,6 +17,9 @@ export const TUNE = {
   doubleTakeAt: 50, exprThreshold: 50, reach: 10
 }
 
+export const LESSON_AWAY = 2.4
+export const MOVED_IN_LIGHT = 'You moved in the light'
+
 export const FACE_WORD: Record<Face, string> = { happy: 'smile', neutral: 'blank face', surprise: 'scream' }
 export const EXHIBIT_NAME: Record<Kind, Record<Face, string>> = {
   statue: { happy: 'Laughing Cherub', neutral: 'Calm Bust', surprise: 'The Howler' },
@@ -53,8 +56,8 @@ export const exhibitAt = (level: Level, p: Pt): Exhibit | undefined =>
   level.exhibits.find((e) => near(e, p, TUNE.reach, 4))
 
 /** The guard whose light covers `p`, preferring one that's watching, then warning. Shadows (ladder shafts) are never lit. */
-export function guardOver(s: State, level: Level, p: Pt): { def: GuardDef; g: Guard } | undefined {
-  if (level.shadows.some((r) => inRect(r, p))) return undefined
+export function guardOver(s: State, level: Level, p: Pt, includeShadows = false): { def: GuardDef; g: Guard } | undefined {
+  if (!includeShadows && level.shadows.some((r) => inRect(r, p))) return undefined
   const here = level.guards.map((def, i) => ({ def, g: s.guards[i] })).filter(({ def }) => inRect(def.zone, p))
   const rank = { watch: 0, warn: 1, away: 2 }
   return here.sort((a, b) => rank[a.g.phase] - rank[b.g.phase])[0]
@@ -75,7 +78,7 @@ function tickGuard(g: Guard, dt: number, rnd: () => number): void {
 }
 
 /** Advance one tick. Mutates `s`, returns what happened (for HUD labels). */
-export function step(s: State, level: Level, inp: Input, dt: number, rnd = Math.random): Event[] {
+export function step(s: State, level: Level, inp: Input, dt: number, rnd = Math.random, tutorialFromX?: number): Event[] {
   const ev: Event[] = []
   if (s.over) return ev
   const watcher = guardOver(s, level, inp)
@@ -92,8 +95,14 @@ export function step(s: State, level: Level, inp: Input, dt: number, rnd = Math.
 
   if (level.painting && !s.loot && near(level.painting, inp, 16, 48)) { s.loot = true; ev.push('loot') }
   if ((!level.painting || s.loot) && near(level.exit, inp, TUNE.reach, 8)) { s.over = 'escaped'; return ev }
-  for (const c of level.checkpoints) {
-    if (near(c, inp, 12, 8) && (c.x !== s.checkpoint.x || c.y !== s.checkpoint.y || s.loot !== s.checkpoint.loot)) {
+  for (const [i, c] of level.checkpoints.entries()) {
+    if (tutorialFromX !== undefined) {
+      // Tutorial rooms are ordered left to right and their checkpoints sit on the divider columns.
+      if (tutorialFromX < c.x && inp.x >= c.x) {
+        s.checkpoint = { ...c, loot: s.loot }
+        if (s.guards[i].phaseLeft === Infinity) s.guards[i].phaseLeft = LESSON_AWAY
+      }
+    } else if (near(c, inp, 12, 8) && (c.x !== s.checkpoint.x || c.y !== s.checkpoint.y || s.loot !== s.checkpoint.loot)) {
       s.checkpoint = { ...c, loot: s.loot }
       if (level.painting) ev.push('checkpoint')
     }
@@ -101,7 +110,7 @@ export function step(s: State, level: Level, inp: Input, dt: number, rnd = Math.
 
   if (lit) {
     const ex = exhibitAt(level, inp), g = lit.g
-    if (inp.moving || !ex) return caught(s, ex ? 'You moved in the light' : 'Caught in the open, off any exhibit'), ev
+    if (inp.moving || !ex) return caught(s, ex ? MOVED_IN_LIGHT : 'Caught in the open, off any exhibit'), ev
     const bump = (n: number, why: string, e: Event): void => { s.sus = Math.min(100, s.sus + n); s.reason = why; ev.push(e) }
     const checks = lit.def.checks ?? GUARD_CHECKS
     if (checks.includes('blink') && inp.blink) { s.blinks++; bump(TUNE.blink, 'You blinked', 'blink') }
