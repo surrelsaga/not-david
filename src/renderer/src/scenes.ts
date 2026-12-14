@@ -1,6 +1,6 @@
-// M2b blockout: multi-floor Grand Hall from the Tiled map, flat shapes in the BUILD_PLAN §8 palette. Art comes in M5.
 import Phaser from 'phaser'
 import mapJson from './maps/grand-hall.json'
+import { drawEnvironment, preloadEnvironment, type MuseumLighting } from './art/env'
 import {
   EXHIBIT_NAME, exhibitAt, FACE_WORD, guardOver, levelFromTiled, newState, respawn, step, topFace,
   type Event, type Face, type State
@@ -57,6 +57,7 @@ export class Heist extends Phaser.Scene {
   msg = { text: '', until: 0 }
   caughtPanel = false
   feet = { x: 0, y: 0 } // player position for the HUD
+  private lighting!: MuseumLighting
   private dyn!: Phaser.GameObjects.Graphics
   private face!: Phaser.GameObjects.Image
   private beanie!: Phaser.GameObjects.Rectangle
@@ -74,15 +75,9 @@ export class Heist extends Phaser.Scene {
 
   preload(): void {
     this.load.tilemapTiledJSON('hall', mapJson)
+    preloadEnvironment(this)
     if (!this.textures.exists('blockout')) {
-      const t = this.textures.createCanvas('blockout', 48, 16)!, x = t.getContext()
-      const hex = (n: number) => '#' + n.toString(16).padStart(6, '0')
-      x.fillStyle = hex(C.night3); x.fillRect(0, 0, 16, 16)
-      x.fillStyle = hex(C.night5); x.fillRect(0, 0, 16, 2)
-      x.fillStyle = hex(C.wood2); x.fillRect(18, 0, 2, 16); x.fillRect(28, 0, 2, 16)
-      for (let y = 2; y < 16; y += 5) x.fillRect(18, y, 12, 2)
-      x.fillStyle = hex(C.night1); x.fillRect(37, 0, 6, 16)
-      t.refresh()
+      this.textures.createCanvas('blockout', 128, 16)
       this.textures.generate('px', { data: ['1'], pixelWidth: 1 })
     }
   }
@@ -95,9 +90,10 @@ export class Heist extends Phaser.Scene {
 
     const map = this.make.tilemap({ key: 'hall' })
     const tiles = map.addTilesetImage('blockout', 'blockout')!
-    map.createLayer('decor', tiles)
-    const ground = map.createLayer('ground', tiles)!.setCollisionByExclusion([-1])
-    this.ladders = map.createLayer('ladders', tiles)!
+    const ground = map.createLayer('ground', tiles)!.setCollisionByExclusion([-1]).setVisible(false)
+    this.ladders = map.createLayer('ladders', tiles)!.setVisible(false)
+    this.lighting = drawEnvironment(this, mapJson, level)
+    this.lighting.draw(this.s.guards)
     this.drawProps()
     this.dyn = this.add.graphics()
     updateFace(this.game, 'skin', this.time.now)
@@ -106,7 +102,7 @@ export class Heist extends Phaser.Scene {
     this.nameTag = this.add.text(0, 0, this.registry.get('thief') ?? 'The Shadow', {
       ...TEXT, stroke: '#0e0b1a', strokeThickness: 1
     }).setOrigin(0.5, 1)
-    this.bangs = level.guards.map((g) => this.add.text(g.x, g.y - 52, '!', { ...TEXT, fontSize: '16px', color: '#e8b84a' }).setOrigin(0.5))
+    this.bangs = level.guards.map((g) => this.add.text(g.x, g.y - 52, '!', { ...TEXT, fontSize: '16px', color: '#e8b84a' }).setOrigin(0.5).setDepth(11))
 
     this.physics.world.setBounds(0, 0, map.widthInPixels, map.heightInPixels)
     // Dev only: #spawn=x,y starts the thief anywhere, for testing the level.
@@ -151,7 +147,7 @@ export class Heist extends Phaser.Scene {
         this.caughtPanel = false; this.ending = false; this.climbing = false
         this.last.blinks = signals.blinkCount
       }
-      this.drawActors(0); return
+      this.drawActors(0); this.lighting.draw(this.s.guards); return
     }
 
     if (this.s.paused) { body.setVelocityX(0); if (this.climbing) body.setVelocityY(0) } // a pause freezes you too
@@ -183,6 +179,7 @@ export class Heist extends Phaser.Scene {
       if (MESSAGE[e]) this.say(MESSAGE[e]!)
     }
     this.drawActors(dir)
+    this.lighting.draw(this.s.guards)
 
     this.feet = { x: body.center.x, y: body.bottom }
     const over = guardOver(this.s, level, this.feet)
@@ -205,8 +202,6 @@ export class Heist extends Phaser.Scene {
   private drawProps(): void {
     const g = this.add.graphics()
     // exit door
-    g.fillStyle(C.wood0).fillRect(level.exit.x - 12, level.exit.y - 40, 24, 40)
-    g.fillStyle(C.wood1).fillRect(level.exit.x - 10, level.exit.y - 38, 20, 38)
     this.add.text(level.exit.x, level.exit.y - 48, 'EXIT', { ...TEXT, color: '#e8b84a' }).setOrigin(0.5)
     // exhibits; the small face shows which expression each one needs
     for (const e of level.exhibits) {
@@ -239,12 +234,9 @@ export class Heist extends Phaser.Scene {
       g.fillStyle(C.gold3).fillRect(p.x - 13, p.y - 23, 26, 20)
       g.fillStyle(C.red1).fillCircle(p.x, p.y - 13, 5)
     }
-    // guards and their light
+    // guards
     level.guards.forEach((def, i) => {
       const gs = s.guards[i], looking = gs.phase !== 'away', face = looking ? def.facing : -def.facing
-      const z = def.zone, far = def.facing < 0 ? z.x : z.x + z.w
-      if (gs.phase === 'warn') g.fillStyle(C.beam, 0.04).fillRect(z.x, z.y, z.w, z.h)
-      if (gs.phase === 'watch') g.fillStyle(C.beam, 0.16).fillTriangle(def.x + def.facing * 6, def.y - 24, far, z.y + 8, far, z.y + z.h)
       g.fillStyle(C.guard0).fillRect(def.x - 6, def.y - 26, 12, 26)
       g.fillStyle(C.skin).fillCircle(def.x, def.y - 32, 5)
       g.fillStyle(C.guard1).fillRect(def.x - 6, def.y - 38, 12, 3)

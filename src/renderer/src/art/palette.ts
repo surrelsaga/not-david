@@ -11,3 +11,31 @@ export const PAL = {
 } as const
 export type PalName = keyof typeof PAL
 export const hex = (n: number): string => '#' + n.toString(16).padStart(6, '0')
+
+const paletteRgb = Object.values(PAL).map((color) => [color >> 16, (color >> 8) & 255, color & 255])
+
+/** Return a palette-mapped copy. Preserve transparent and partially transparent pixels. */
+export function snapToPalette(rgba: Uint8ClampedArray): Uint8ClampedArray {
+  const result = rgba.slice()
+  const matches = new Map<number, number[]>()
+  for (let i = 0; i < rgba.length; i += 4) {
+    if (rgba[i + 3] !== 255) continue
+    const [r, g, b] = rgba.subarray(i, i + 3)
+    const key = (r << 16) | (g << 8) | b
+    let best = matches.get(key)
+    if (!best) {
+      let closest = Infinity
+      for (const color of paletteRgb) {
+        const [pr, pg, pb] = color
+        const distance = 2 * (r - pr) ** 2 + 4 * (g - pg) ** 2 + 3 * (b - pb) ** 2
+        if (distance < closest) {
+          closest = distance
+          best = color
+        }
+      }
+      matches.set(key, best!)
+    }
+    result.set(best!, i)
+  }
+  return result
+}
