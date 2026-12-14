@@ -1,0 +1,24 @@
+m5x7 — UI Pixel Font
+=====================
+
+File: m5x7.ttf (34,300 bytes)
+Embedded font metadata: managore / m5x7 / Medium / Version 001.000
+Author: Daniel Linssen (managore)
+Official Page: https://managore.itch.io/m5x7
+Licence: Creative Commons Zero v1.0 Universal (CC0 1.0)
+Licence URL: https://creativecommons.org/publicdomain/zero/1.0/
+
+Note: m5x7.ttf ships as a standalone TrueType font file on itch.io without a
+separate license text file in the download. Below is the verbatim licence
+evidence recorded from the official page on 2026-12-14:
+
+- Itch.io info table:
+  "Asset license Creative Commons Zero v1.0 Universal"
+- Page description:
+  "use font size 16, 32, 48, etc"
+  "free to use but attribution appreciated"
+
+Exclusion Note (m6x11):
+Daniel Linssen's companion font m6x11 (https://managore.itch.io/m6x11) was
+checked and intentionally NOT included because its itch.io page omits the CC0
+asset license metadata and states "free to use with attribution" rather than CC0.
