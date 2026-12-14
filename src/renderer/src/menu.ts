@@ -54,6 +54,7 @@ export function menuRows(
       do { next = (next + direction + rows.length) % rows.length } while (!rows[next].action)
       select(next)
     },
-    setLabel(i: number, label: string) { views[i].label.setText(label) }
+    setLabel(i: number, label: string) { views[i].label.setText(label) },
+    setTag(i: number, tag: string) { views[i].tag.setText(tag) }
   }
 }
