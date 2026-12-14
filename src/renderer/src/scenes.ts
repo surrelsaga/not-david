@@ -77,6 +77,7 @@ export class Heist extends Phaser.Scene {
   feet = { x: 0, y: 0 }
   moved = false
   private thief!: ReturnType<typeof addThief>
+  private exhibitCue!: Phaser.GameObjects.Graphics
   private nameTag!: Phaser.GameObjects.Text
   private hint!: Phaser.GameObjects.Container
   private hintFace!: Phaser.GameObjects.Image
@@ -153,6 +154,7 @@ export class Heist extends Phaser.Scene {
     this.faceMeters.clear()
     this.shownFaceMeter = undefined
     this.blinkLessons = []
+    this.exhibitCue = this.add.graphics().setDepth(10.5)
     this.drawProps()
     updateFace(this.game, 'skin', this.time.now)
     this.thief = addThief(this, 0, 0)
@@ -180,6 +182,22 @@ export class Heist extends Phaser.Scene {
     this.player = this.physics.add.image(start.x, start.y - 12, 'px').setDisplaySize(8, 24).setAlpha(0)
     this.player.setCollideWorldBounds(true)
     this.physics.add.collider(this.player, ground)
+    const plinths = this.physics.add.staticGroup()
+    for (const exhibit of level.exhibits) {
+      if (exhibit.kind !== 'statue') continue
+      const top = plinths.create(exhibit.x, exhibit.y - PLINTH.size.h / 2, 'px') as Phaser.Physics.Arcade.Image
+      top.setDisplaySize(PLINTH.size.w, PLINTH.size.h).setAlpha(0).refreshBody()
+      const body = top.body as Phaser.Physics.Arcade.StaticBody
+      body.checkCollision.down = false
+      body.checkCollision.left = false
+      body.checkCollision.right = false
+    }
+    this.physics.add.collider(this.player, plinths, undefined, (playerObj, topObj) => {
+      const p = (playerObj as Phaser.Physics.Arcade.Image).body as Phaser.Physics.Arcade.Body
+      const t = (topObj as Phaser.Physics.Arcade.Image).body as Phaser.Physics.Arcade.StaticBody
+      // Only land when the feet cross the top from above. Floor traffic can pass through.
+      return !this.climbing && p.velocity.y >= 0 && p.prev.y + p.height <= t.y + 0.01
+    })
     this.cameras.main.setZoom(SCALE).setBounds(0, 0, map.widthInPixels, map.heightInPixels).setBackgroundColor(C.night2)
       .startFollow(this.player, true, 0.12, 0.12)
     this.keys = this.input.keyboard!.addKeys('LEFT,RIGHT,UP,DOWN,A,D,W,S,SPACE,M,TAB') as never
@@ -289,7 +307,7 @@ export class Heist extends Phaser.Scene {
       this.footstepGuard = source
     }
     if (source >= 0) this.queueStep(sounds, 'guardStep', this.guardStep, 650, 0.24 * (1 - nearest / 320))
-    this.drawActors(dir)
+    this.drawActors(dir, moving)
     const zoom = SCALE * (over?.g.phase === 'watch' ? (this.isTutorial ? 1.34 : 1.8) : over?.g.phase === 'warn' ? 1.25 : 1)
     const cam = this.cameras.main
     cam.setZoom(cam.zoom + (zoom - cam.zoom) * Math.min(1, deltaMs / 200))
@@ -406,7 +424,7 @@ export class Heist extends Phaser.Scene {
     }))
   }
 
-  private drawActors(dir: number): void {
+  private drawActors(dir: number, moving = false): void {
     const { s, level } = this
     const body = this.player.body as Phaser.Physics.Arcade.Body
     const blinkTexture = artKey('icon', blinkIconAt(this.time.now))
@@ -443,7 +461,20 @@ export class Heist extends Phaser.Scene {
       fill.setSize(Math.round(12 * progress), 3).setFillStyle(matched ? matchGreen : C.gold2)
     }
     const movedCaught = s.over === 'caught' && s.reason === MOVED_IN_LIGHT
-    const disguise = !movedCaught && dir === 0 && body.blocked.down ? ex : undefined
+    const disguise = !movedCaught && !moving && body.blocked.down ? ex : undefined
+    this.exhibitCue.clear()
+    if (disguise && !s.over) {
+      const statue = disguise.kind === 'statue'
+      const w = statue ? PLINTH.size.w : PORTRAIT_FRAME.size.w
+      const h = statue ? PLINTH.size.h : portraitHeight
+      const left = disguise.x - w / 2
+      const top = disguise.y - h
+      if (statue) {
+        this.exhibitCue.fillStyle(C.gold2, 0.22).fillRect(left, top, w, h)
+        this.exhibitCue.fillStyle(C.gold3, 0.9).fillRect(left + 1, top, w - 2, 1)
+      }
+      this.exhibitCue.lineStyle(1, C.gold3, 0.95).strokeRect(left - 0.5, top - 0.5, w + 1, h + 1)
+    }
     const look = disguise?.kind
     if (dir) this.direction = dir
     const x = disguise?.x ?? Math.round(feet.x)

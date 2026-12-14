@@ -29,15 +29,15 @@ const ROUTE: Step[] = [
   { go: 88 }, { climb: -1, until: F3 - 12 }, { wait: true, for: { x: 152, y: F3 } }, { go: 152 }, { wait: true },
   // floor 3, outbound
   { go: 264, jumps: [182] }, { wait: true },
-  { go: 504, jumps: [280, 360] }, { wait: true, for: { x: 680, y: 144 } },
+  { go: 504, jumps: [276, 360] }, { wait: true, for: { x: 680, y: 144 } },
   { go: 680, jumps: [548, 612] }, { wait: true },
   { go: 824, jumps: [708] }, { wait: true },
   { go: 904 }, { go: 824 }, { wait: true },
   // floor 3, back
   { go: 680, jumps: [-756] }, { wait: true },
-  { go: 504, jumps: [-660] }, { wait: true, for: { x: 264, y: F3 } },
+  { go: 504, jumps: [-668] }, { wait: true, for: { x: 264, y: F3 } },
   { go: 264, jumps: [-424, -344] }, { wait: true },
-  { go: 152, jumps: [-248] }, { wait: true },
+  { go: 152, jumps: [-252] }, { wait: true },
   { go: 88 }, { climb: 1, until: F2 }, { wait: true, for: { x: 184, y: F2 } }, { go: 184 }, { wait: true },
   // floor 2, back
   { go: 424, jumps: [206, 262, 326] }, { wait: true },

@@ -41,4 +41,14 @@ describe('HUD and event icons', () => {
       expect(cross[i][8 - i]).toBe('r')
     }
   })
+
+  it('draws devil with red horns and white grin', () => {
+    const devil = ICONS.frames.devil
+    expect(devil[0][1]).toBe('r')
+    expect(devil[0][7]).toBe('r')
+    expect(devil[1][1]).toBe('r')
+    expect(devil[1][7]).toBe('r')
+    expect(devil[5]).toContain('w')
+    expect(devil[6]).toContain('w')
+  })
 })

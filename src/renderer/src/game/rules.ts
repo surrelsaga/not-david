@@ -14,13 +14,11 @@ export const TUNE = {
   away: [2.2, 4.2], warn: 1, watch: [2, 3.8], doubleTake: 2, grace: 0.3,
   blink: 14, head: 20, talk: 38, wrongFacePerSec: 32,
   drainPerSec: 6, dryPerSec: 26, dryRecoverPerSec: 30,
-  doubleTakeAt: 50, exprThreshold: 50, reach: 10
+  doubleTakeAt: 50, exprThreshold: 50, reach: 18, plinthHeight: 14, exitReach: 10
 }
 
-export const LESSON_AWAY = 2.4
-export const MOVED_IN_LIGHT = 'You moved.\nStand still while the light is on you.'
-
-export const FACE_WORD: Record<Face, string> = { happy: 'smile', neutral: 'blank face', surprise: 'scream' }
+export const LESSON_AWAY = 3.2
+export const MOVED_IN_LIGHT = "You moved.\nDon't move in the light."
 
 export interface Input extends Pt { // player feet position
   moving: boolean // walking, jumping, falling or climbing
@@ -49,7 +47,8 @@ export const inRect = (r: Rect, p: Pt): boolean => p.x >= r.x && p.x < r.x + r.w
 const near = (a: Pt, b: Pt, dx: number, dy: number): boolean => Math.abs(a.x - b.x) <= dx && Math.abs(a.y - b.y) <= dy
 
 export const exhibitAt = (level: Level, p: Pt): Exhibit | undefined =>
-  level.exhibits.find((e) => near(e, p, TUNE.reach, 4))
+  level.exhibits.find((e) => near(e, p, TUNE.reach, 4)
+    || (e.kind === 'statue' && near({ x: e.x, y: e.y - TUNE.plinthHeight }, p, TUNE.reach, 4)))
 
 /** The guard whose light covers `p`, preferring one that's watching, then warning. Shadows (ladder shafts) are never lit. */
 export function guardOver(s: State, level: Level, p: Pt, includeShadows = false): { def: GuardDef; g: Guard } | undefined {
@@ -90,7 +89,7 @@ export function step(s: State, level: Level, inp: Input, dt: number, rnd = Math.
   if (s.sus >= 85 && s.guards.some((g, i) => wasWatching[i] && g.phase === 'away')) ev.push('phew')
 
   if (level.painting && !s.loot && near(level.painting, inp, 16, 48)) { s.loot = true; ev.push('loot') }
-  if ((!level.painting || s.loot) && near(level.exit, inp, TUNE.reach, 8)) { s.over = 'escaped'; return ev }
+  if ((!level.painting || s.loot) && near(level.exit, inp, TUNE.exitReach, 8)) { s.over = 'escaped'; return ev }
   if (tutorialFromX !== undefined && s.guards[0]?.phaseLeft === Infinity
     && (!level.checkpoints[0] || inp.x < level.checkpoints[0].x)
     && (inp.moving || inp.x !== tutorialFromX)) {
@@ -113,18 +112,23 @@ export function step(s: State, level: Level, inp: Input, dt: number, rnd = Math.
 
   if (lit) {
     const ex = exhibitAt(level, inp), g = lit.g
-    if (inp.moving || !ex) return caught(s, ex ? MOVED_IN_LIGHT : 'You were seen.\nHide in the dark, or stand on a plinth.'), ev
-    const bump = (n: number, why: string, e: Event): void => { s.sus = Math.min(100, s.sus + n); s.reason = why; ev.push(e) }
     const checks = lit.def.checks ?? GUARD_CHECKS
-    if (checks.includes('blink') && inp.blink) { s.blinks++; bump(TUNE.blink, 'You blinked.\nBlink when the guard looks away.', 'blink') }
-    if (checks.includes('head') && inp.headMoved) bump(TUNE.head, 'You moved your head.\nKeep your head still, like stone.', 'head')
-    if (checks.includes('talk') && inp.talkStarted) bump(TUNE.talk, "You talked.\nStatues don't talk. Keep your mouth shut.", 'talk')
+    if (inp.moving || !ex) {
+      const why = ex ? MOVED_IN_LIGHT
+        : checks.length === 0 ? 'You were seen.\nHide in the dark.'
+        : 'You were seen.\nHide in the dark, or become a statue.'
+      return caught(s, why), ev
+    }
+    const bump = (n: number, why: string, e: Event): void => { s.sus = Math.min(100, s.sus + n); s.reason = why; ev.push(e) }
+    if (checks.includes('blink') && inp.blink) { s.blinks++; bump(TUNE.blink, 'You blinked.\nBlink only when the light is off.', 'blink') }
+    if (checks.includes('head') && inp.headMoved) bump(TUNE.head, 'You moved your head.\nKeep your head still.', 'head')
+    if (checks.includes('talk') && inp.talkStarted) bump(TUNE.talk, 'You talked.\nKeep your mouth closed.', 'talk')
     if (checks.includes('face') && g.watchT > TUNE.grace && inp.face !== ex.face) {
-      bump(TUNE.wrongFacePerSec * dt, `Wrong face.\nCopy the face on the plaque: a ${FACE_WORD[ex.face]}.`, 'wrongFace')
+      bump(TUNE.wrongFacePerSec * dt, 'Wrong face.\nCopy the face on the sign.', 'wrongFace')
     }
     if (checks.includes('blink')) {
       s.dry += TUNE.dryPerSec * dt
-      if (s.dry >= 100) { s.dry = 0; s.blinks++; bump(TUNE.blink, 'Your eyes gave in.\nBlink during the "!" so they\'re fresh.', 'autoBlink') }
+      if (s.dry >= 100) { s.dry = 0; s.blinks++; bump(TUNE.blink, 'Your eyes got tired.\nBlink when you see "!".', 'autoBlink') }
     } else {
       s.dry = Math.max(0, s.dry - TUNE.dryRecoverPerSec * dt)
     }

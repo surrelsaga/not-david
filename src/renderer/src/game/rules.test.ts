@@ -1,7 +1,7 @@
 import { expect, test } from 'vitest'
 import tutorialMap from '../maps/tutorial.json'
 import map from '../maps/grand-hall.json'
-import { LESSON_AWAY, guardOver, levelFromTiled, newState, respawn, step, topFace, TUNE, type Input, type State } from './rules'
+import { exhibitAt, LESSON_AWAY, guardOver, levelFromTiled, newState, respawn, step, topFace, TUNE, type Input, type State } from './rules'
 
 const level = levelFromTiled(map)
 const ex = level.exhibits.find((e) => e.y === level.spawn.y)! // first exhibit on floor 1
@@ -215,12 +215,12 @@ test('the first tutorial guard checks movement and leaves a walkable shadow befo
 })
 
 test.each<{ cause: string; input?: Partial<Input>; dry?: number; message: string }>([
-  { cause: 'moved', input: { moving: true }, message: 'You moved.\nStand still while the light is on you.' },
-  { cause: 'off exhibit', input: { x: ex.x + 40 }, message: 'You were seen.\nHide in the dark, or stand on a plinth.' },
-  { cause: 'blink', input: { blink: true }, message: 'You blinked.\nBlink when the guard looks away.' },
-  { cause: 'dry eyes', dry: 100, message: 'Your eyes gave in.\nBlink during the "!" so they\'re fresh.' },
-  { cause: 'head movement', input: { headMoved: true }, message: 'You moved your head.\nKeep your head still, like stone.' },
-  { cause: 'talk', input: { talkStarted: true }, message: "You talked.\nStatues don't talk. Keep your mouth shut." }
+  { cause: 'moved', input: { moving: true }, message: "You moved.\nDon't move in the light." },
+  { cause: 'off exhibit', input: { x: ex.x + 40 }, message: 'You were seen.\nHide in the dark, or become a statue.' },
+  { cause: 'blink', input: { blink: true }, message: 'You blinked.\nBlink only when the light is off.' },
+  { cause: 'dry eyes', dry: 100, message: 'Your eyes got tired.\nBlink when you see "!".' },
+  { cause: 'head movement', input: { headMoved: true }, message: 'You moved your head.\nKeep your head still.' },
+  { cause: 'talk', input: { talkStarted: true }, message: 'You talked.\nKeep your mouth closed.' }
 ])('caught message for $cause', ({ input, dry, message }) => {
   const s = watching()
   s.sus = 99
@@ -230,14 +230,87 @@ test.each<{ cause: string; input?: Partial<Input>; dry?: number; message: string
   expect(s.reason).toBe(message)
 })
 
-test.each([['happy', 'smile'], ['neutral', 'blank face'], ['surprise', 'scream']] as const)(
+test.each(['happy', 'neutral', 'surprise'] as const)(
   'wrong-face caught message for %s',
-  (face, word) => {
+  (face) => {
     const s = watching()
     s.sus = 99
     const fixture = { ...level, exhibits: [{ ...ex, face }] }
     step(s, fixture, { ...idle, face: null }, 0.05)
     expect(s.over).toBe('caught')
-    expect(s.reason).toBe(`Wrong face.\nCopy the face on the plaque: a ${word}.`)
+    expect(s.reason).toBe('Wrong face.\nCopy the face on the sign.')
   }
 )
+
+test('tutorial room 1 caught message tells the player to hide in the dark', () => {
+  for (const moving of [false, true]) {
+    const s = newState(tutorial)
+    Object.assign(s.guards[0], { phase: 'watch', phaseLeft: 3 })
+    step(s, tutorial, { ...idle, ...tutorial.spawn, moving }, 0.016)
+    expect(s.over).toBe('caught')
+    expect(s.reason).toBe('You were seen.\nHide in the dark.')
+  }
+})
+
+test('exhibitAt covers standing in front of or on top of a statue plinth, and front of a portrait', () => {
+  const statue = tutorial.exhibits[0]
+  expect(statue.kind).toBe('statue')
+  for (const [dx, dy] of [
+    [0, 0], [-14, 0], [14, 0], [-TUNE.reach, 0], [TUNE.reach, 0],
+    [0, -TUNE.plinthHeight], [-TUNE.reach, -TUNE.plinthHeight], [TUNE.reach, -TUNE.plinthHeight],
+    [0, -TUNE.plinthHeight - 4], [0, 4]
+  ]) {
+    expect(exhibitAt(tutorial, { x: statue.x + dx, y: statue.y + dy })).toBe(statue)
+  }
+  for (const [dx, dy] of [
+    [-TUNE.reach - 1, 0], [TUNE.reach + 1, 0], [0, -TUNE.plinthHeight - 5], [0, -7], [0, 5]
+  ]) {
+    expect(exhibitAt(tutorial, { x: statue.x + dx, y: statue.y + dy })).toBeUndefined()
+  }
+
+  const portrait = tutorial.exhibits[1]
+  expect(portrait.kind).toBe('portrait')
+  for (const dx of [0, -TUNE.reach, TUNE.reach]) {
+    expect(exhibitAt(tutorial, { x: portrait.x + dx, y: portrait.y })).toBe(portrait)
+  }
+  for (const [dx, dy] of [[-TUNE.reach - 1, 0], [TUNE.reach + 1, 0], [0, -TUNE.plinthHeight]]) {
+    expect(exhibitAt(tutorial, { x: portrait.x + dx, y: portrait.y + dy })).toBeUndefined()
+  }
+})
+
+test.each([['Tutorial', tutorial], ['Grand Hall', level]] as const)(
+  '%s exhibits support a full watch in their guard’s light',
+  (_map, fixture) => {
+    for (const exhibit of fixture.exhibits) {
+      const pos = { x: exhibit.x, y: exhibit.y - (exhibit.kind === 'statue' ? TUNE.plinthHeight : 0) }
+      const s = newState(fixture, () => 1)
+      const cover = guardOver(s, fixture, pos)!
+      const label = `${exhibit.kind} at ${pos.x},${pos.y}`
+      expect(cover, label).toBeDefined()
+      expect(exhibitAt(fixture, pos), label).toBe(exhibit)
+      Object.assign(cover.g, { phase: 'warn', phaseLeft: 0 })
+      const pose = { ...idle, ...pos, face: exhibit.face }
+      step(s, fixture, pose, 0.01, () => 1)
+      expect(cover.g.phase, label).toBe('watch')
+      for (let n = 0; n < 400 && cover.g.phase === 'watch'; n++) step(s, fixture, pose, 0.01, () => 1)
+      expect(s.over, label).toBeNull()
+      expect(s.peak, label).toBe(0)
+      expect(cover.g.phase, label).toBe('away')
+    }
+  }
+)
+
+test('standing still on top of or at the edge of tutorial room 2 statue survives a full watch', () => {
+  const statue = tutorial.exhibits[0]
+  for (const pos of [
+    { x: statue.x, y: statue.y - TUNE.plinthHeight },
+    { x: statue.x - 14, y: statue.y }
+  ]) {
+    const s = newState(tutorial)
+    Object.assign(s.guards[1], { phase: 'watch', phaseLeft: 3.2, watchT: 0 })
+    for (let t = 0; t < 3.2; t += 0.016) {
+      step(s, tutorial, { ...idle, ...pos, face: 'surprise' }, 0.016)
+    }
+    expect(s.over).toBeNull()
+  }
+})

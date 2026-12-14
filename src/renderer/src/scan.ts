@@ -1,4 +1,5 @@
 import Phaser from 'phaser'
+import { artKey, preloadActors } from './art/actors'
 import { FONT } from './art/font'
 import { drawMuseumPanel } from './art/panel'
 import { hex, PAL } from './art/palette'
@@ -39,6 +40,7 @@ export class Scan extends Phaser.Scene {
   private previewSource: typeof signals.source = null
   private status!: Phaser.GameObjects.Text
   private nameEntry!: HTMLInputElement
+  private devilIcon!: Phaser.GameObjects.Image
   private plaqueName!: Phaser.GameObjects.Text
   private prompt!: Phaser.GameObjects.Text
   private blurredOnReady = false
@@ -75,6 +77,7 @@ export class Scan extends Phaser.Scene {
     this.scanSound = null
     this.previewSource = null
 
+    preloadActors(this)
     this.drawChrome()
 
     this.add.text(W / 2, 25, 'Face scan', textStyle(6, { color: hex(PAL.night0) })).setOrigin(0.5)
@@ -89,8 +92,7 @@ export class Scan extends Phaser.Scene {
     this.add.text(PORTRAIT_X, 58, 'This is you:', textStyle(3, { color: hex(PAL.marble3) })).setOrigin(0.5)
     updateFace(this.game, 'skin', this.time.now)
     this.add.image(PORTRAIT_X, PORTRAIT_Y, 'face').setDisplaySize(48, 60)
-    const randomName = randomThiefName()
-    this.plaqueName = this.add.text(PORTRAIT_X, 178, randomName, textStyle(2, { color: hex(PAL.gold3) })).setOrigin(0.5)
+    this.plaqueName = this.add.text(PORTRAIT_X, 178, '???', textStyle(2, { color: hex(PAL.gold3) })).setOrigin(0.5)
 
     this.status = this.add
       .text(PREVIEW_X, 203, '', textStyle(3, { align: 'center', wordWrap: { width: 224 } }))
@@ -100,16 +102,21 @@ export class Scan extends Phaser.Scene {
     this.nameEntry = document.createElement('input')
     this.nameEntry.type = 'text'
     this.nameEntry.maxLength = 12
-    this.nameEntry.value = randomName
+    this.nameEntry.className = 'thief-name'
+    this.nameEntry.value = ''
+    this.nameEntry.placeholder = 'Got a thief name?'
     this.nameEntry.setAttribute('aria-label', 'Thief name')
     this.nameEntry.style.cssText = `width: 120px; height: 18px; padding: 0; border: 0; background: transparent; color: ${hex(PAL.gold2)}; font: ${fontSize(3)} "${FONT}"; outline-color: ${hex(PAL.gold1)}`
     this.add.dom(164, 240, this.nameEntry)
+    this.devilIcon = this.add.image(239, 240, artKey('icon', 'devil'))
     this.nameEntry.addEventListener('input', () => {
-      this.plaqueName.setText(this.nameEntry.value.trim() || 'The Shadow')
+      const typed = this.nameEntry.value.trim()
+      this.plaqueName.setText(typed || '???')
+      this.devilIcon.setVisible(!typed)
       this.playUiTick()
     })
     this.prompt = this.add
-      .text(242, 240, 'Hold your face in the oval', textStyle(3, { color: hex(PAL.moon1) }))
+      .text(252, 240, 'Hold your face in the oval', textStyle(3, { color: hex(PAL.moon1) }))
       .setOrigin(0, 0.5)
 
     const keyboard = this.input.keyboard!
@@ -348,7 +355,7 @@ export class Scan extends Phaser.Scene {
     }
     const starts = event.key === 'Enter' || (event.key === ' ' && document.activeElement !== this.nameEntry)
     if (starts && !event.repeat && this.canContinue()) {
-      this.continue(this.nameEntry.value.trim() || 'The Shadow')
+      this.continue(this.nameEntry.value.trim() || randomThiefName())
     }
   }
 
