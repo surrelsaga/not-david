@@ -1,0 +1,61 @@
+# Draft 3: "The Freeze" (32x32)
+# Symmetric head-and-shoulders silhouette split down the centre by a crisp freeze edge:
+# living thief in dark museum shadow on the left, petrified cracked marble in warm lantern light on the right.
+# All colours map strictly to PAL in src/renderer/src/art/palette.ts.
+
+legend: .=night0
+legend: N=night1
+legend: n=night2
+legend: M=night3
+legend: v=night4
+legend: A=moon0
+legend: b=guard0
+legend: B=guard1
+legend: s=skin
+legend: u=wood0
+legend: U=wood1
+legend: w=wood2
+legend: 0=marble0
+legend: 1=marble1
+legend: 2=marble2
+legend: 3=marble3
+legend: 4=marble4
+legend: g=gold0
+legend: k=gold1
+legend: y=gold2
+legend: Y=gold3
+legend: L=beam
+
+#01234567890123456789012345678901
+nnnnNnnnnnnNnnnnygnnNnnnnnnNnnnn
+nnnnNnnnnnnNnnnnygnnNnnnnnnNnnnn
+................Lg..............
+NNNNnNNNNN......LYg...NNNNNnNNNN
+NNNNnNNN..BBMMvv44321...NNNnNNNN
+........ABBMMvvb443211..........
+nnnnNnn.ABvbMvbM332110...nnNnnnn
+nnnnNnn.ABvMbvMb321100...nnNnnnn
+.......ABMvvvvvb321100..........
+NNNNnNNN..........110...NNNnNNNN
+NNNNnNNN.wssssss443322..NNNnNNNN
+.........wssssss443322..........
+nnnnNnnn.wuuuuws421112..nnnNnnnn
+nnnnNnnn.ws444ss434432..nnnNnnnn
+.........ws4..ss434432..........
+NNNNnNNN.ws444ss432111..NNNnNNNN
+NNNNnNNN.wssssss433.21..NNNnNNNN
+.........wssssws43.401..........
+nnnnNnnn.wssssws43.010..nnnNnnnn
+nnnnNnnn..wsssss43210...nnnNnnnn
+..........wssuuu40010...........
+NNNNnNNN...wssww4321....NNNnNNNN
+NNNNnNNN....wwss421.....NNNnNNNN
+.............www32..............
+nnnnNnnn....bbbb321.....nnnNnnnn
+nnnnNnn..BBBBbbb332100...nnNnnnn
+........bbbbbbbb321100..........
+NNNNnNN.bbbbbbbb432100...NNnNNNN
+NNNNnNN.MMMMMMMM44yyyyyyyNNnNNNN
+........bbbbbbbb44y.....k.......
+nnnnNnnn........LgkkkkkkknnNnnnn
+nnnnNnnnnnnNnnnnygnnNnnnnnnNnnnn

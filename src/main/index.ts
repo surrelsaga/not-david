@@ -1,8 +1,15 @@
 import { app, BrowserWindow, session } from 'electron'
 import { join } from 'node:path'
-import { bindSmartSpectraIpc } from '@smartspectra/node-sdk/main'
 
-function createWindow(): void {
+async function createWindow(): Promise<void> {
+  if (app.isPackaged && process.platform === 'darwin' && process.arch === 'arm64' && !process.env.SMARTSPECTRA_CAPI_PATH) {
+    // Koffi passes this path to dlopen, which needs the real file and its adjacent dylibs.
+    process.env.SMARTSPECTRA_CAPI_PATH = join(
+      process.resourcesPath,
+      'app.asar.unpacked/node_modules/@smartspectra/node-sdk-darwin-arm64/libsmartspectra_capi.dylib'
+    )
+  }
+  const { bindSmartSpectraIpc } = await import('@smartspectra/node-sdk/main')
   const hash = process.env.PROBE ? 'probe' : (process.env.HASH ?? '') // HASH: dev-only, e.g. spawn=1448,608
   const win = new BrowserWindow({
     width: 1440,
@@ -39,6 +46,6 @@ app.whenReady().then(() => {
     const url = details?.requestingUrl || wc?.getURL() || ''
     callback(permission === 'media' && (url.startsWith('file://') || (!!devUrl && url.startsWith(devUrl))))
   })
-  createWindow()
+  return createWindow()
 })
 app.on('window-all-closed', () => app.quit())

@@ -1,0 +1,28 @@
+appId: com.statueheist.app
+productName: Statue Heist
+artifactName: "${productName}-${version}-${arch}.${ext}"
+npmRebuild: false
+files:
+  - out/**
+  - package.json
+  - "!out/shots/**"
+  - "!out/icon-drafts/**"
+  - "!out/**/*.map"
+  - "!out/**/*.txt"
+  # The renderer already bundles Phaser and its dependencies.
+  - "!node_modules/{phaser,eventemitter3}/**"
+  - "!node_modules/@smartspectra/node-sdk-{linux-*,win32-*}/**"
+asarUnpack:
+  - node_modules/@smartspectra/node-sdk/**
+  - node_modules/@smartspectra/node-sdk-darwin-arm64/**
+  - node_modules/koffi/build/**
+mac:
+  target:
+    - target: dmg
+      arch: [arm64]
+  category: public.app-category.games
+  icon: build/icon.icns
+  identity: null
+  hardenedRuntime: false
+  extendInfo:
+    NSCameraUsageDescription: "Statue Heist uses your camera to read your face while you play. Nothing is saved or sent."
