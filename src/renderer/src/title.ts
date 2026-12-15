@@ -122,7 +122,7 @@ export class Title extends Phaser.Scene {
       drawBox()
     }
     const flashBox = () => {
-      toggle(false)
+      if (!open) toggle(true)
       drawBox(true)
       this.tweens.add({ targets: agreeText, x: 55, duration: 50, yoyo: true, repeat: 2, onComplete: () => drawBox() })
     }
