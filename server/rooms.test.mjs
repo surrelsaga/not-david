@@ -1,4 +1,5 @@
 import { once } from 'node:events'
+import { setTimeout as delay } from 'node:timers/promises'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { WebSocket } from 'ws'
 import { createRoomServer } from './rooms.mjs'
@@ -58,7 +59,7 @@ describe('room server', () => {
   }
 
   it('creates, joins, hands off the host and deletes an empty room', async () => {
-    await listen()
+    await listen({ joinCooldownMs: 0 })
     const { host, lobby } = await create()
     expect(lobby).toMatchObject({ type: 'lobby', players: [{ id: lobby.playerId, name: 'Fox', host: true, ready: false }] })
     const { guest, reply } = await join(lobby.code)
@@ -110,7 +111,7 @@ describe('room server', () => {
     if (kind === 'bad JSON') host.socket.send('{')
     if (kind === 'oversized') host.socket.send('x'.repeat(2049))
     if (kind === 'binary') host.socket.send(Buffer.from('{"type":"ping"}'))
-    if (kind === 'rate') for (let i = 0; i < 40; i++) host.send({ type: 'ping' })
+    if (kind === 'rate') for (let i = 0; i < 160; i++) host.send({ type: 'ping' })
     await closed
     expect((await join(lobby.code)).reply.message).toBe('Room not found.')
   })
@@ -120,5 +121,100 @@ describe('room server', () => {
     const { host, lobby } = await create()
     await once(host.socket, 'close')
     expect((await join(lobby.code)).reply.message).toBe('Room not found.')
+  })
+
+  it('caps rooms and connections', async () => {
+    await listen({ maxRooms: 1, maxConnections: 2 })
+    await create()
+    const second = await connect()
+    second.send({ type: 'create', name: 'Owl' })
+    expect((await second.next()).message).toBe('Too many rooms. Try again later.')
+    const third = new WebSocket(url)
+    clients.push(third)
+    const [error] = await once(third, 'error')
+    expect(error.message).toContain('503')
+  })
+
+  it('closes idle unattached sockets and slow readers', async () => {
+    await listen({ socketIdleMs: 50 })
+    const idle = await connect()
+    await once(idle.socket, 'close')
+    const { host } = await create()
+    const [serverSocket] = running.sockets.clients
+    Object.defineProperty(serverSocket, 'bufferedAmount', { value: 64_001 })
+    const closed = once(host.socket, 'close')
+    host.send({ type: 'ping' })
+    await closed
+  })
+
+  it('limits join attempts and closes the socket after five failed joins', async () => {
+    await listen({ joinCooldownMs: 30 })
+    const client = await connect()
+    const attempt = () => client.send({ type: 'join', code: 'AAAA', name: 'Owl' })
+    attempt()
+    expect((await client.next()).message).toBe('Room not found.')
+    attempt()
+    expect((await client.next()).message).toBe('Wait a second before trying again.')
+    for (let i = 0; i < 3; i++) {
+      await delay(35)
+      attempt()
+      expect((await client.next()).message).toBe('Room not found.')
+    }
+    await delay(35)
+    const closed = once(client.socket, 'close')
+    attempt()
+    await closed
+  })
+
+  it('relays state and alarms within a room and ranks escapes after the host leaves', async () => {
+    await listen({ startDelayMs: 0 })
+    const { host, lobby } = await create()
+    const { host: outsider } = await create('Owl')
+    const { guest, reply } = await join(lobby.code)
+    await host.next()
+    const { guest: third, reply: thirdLobby } = await join(lobby.code, 'Crow')
+    const players = [host, guest, third]
+    await Promise.all([host.next(), guest.next()])
+    for (const player of players) {
+      player.send({ type: 'ready', ready: true })
+      await Promise.all(players.map((client) => client.next()))
+    }
+    host.send({ type: 'start' })
+    const [start] = await Promise.all(players.map((client) => client.next()))
+    const state = { x: 200, y: 608, facing: 1, anim: 'idle', frozen: true, suspicion: 70, loot: false, caught: false, coins: 2 }
+    host.send({ type: 'state', state })
+    for (const other of [guest, third]) expect(await other.next()).toEqual({ type: 'state', playerId: lobby.playerId, state })
+    host.send({ type: 'caught' })
+    const alarms = await Promise.all(players.map((client) => client.next()))
+    expect(alarms[0]).toMatchObject({ type: 'caught', playerId: lobby.playerId, at: expect.any(Number) })
+    expect(alarms[0].at).toBeGreaterThanOrEqual(start.startAt)
+    expect(alarms[1]).toEqual(alarms[0])
+    expect(alarms[2]).toEqual(alarms[0])
+    host.send({ type: 'leave' })
+    for (const other of [guest, third]) {
+      expect(await other.next()).toEqual({ type: 'left', playerId: lobby.playerId })
+      expect((await other.next()).standings.at(-1)).toEqual({ id: lobby.playerId, left: true })
+    }
+    third.send({ type: 'escaped' })
+    const first = await guest.next()
+    expect(first).toEqual(await third.next())
+    expect(first.standings).toEqual([
+      { id: thirdLobby.playerId, escapedAt: expect.any(Number) }, { id: reply.playerId }, { id: lobby.playerId, left: true }
+    ])
+    third.send({ type: 'escaped' })
+    guest.send({ type: 'escaped' })
+    const second = await guest.next()
+    expect(second).toEqual(await third.next())
+    expect(second.standings.slice(0, 2)).toEqual([
+      first.standings[0], { id: reply.playerId, escapedAt: expect.any(Number) }
+    ])
+    guest.send({ type: 'back' })
+    const [guestLobby, newLobby] = await Promise.all([guest.next(), third.next()])
+    expect(guestLobby).toMatchObject({ type: 'lobby', code: lobby.code, players: [
+      { id: reply.playerId, host: true, ready: false }, { id: thirdLobby.playerId, host: false, ready: false }
+    ] })
+    expect(newLobby.players).toEqual(guestLobby.players)
+    outsider.send({ type: 'ping' })
+    expect((await outsider.next()).type).toBe('pong')
   })
 })

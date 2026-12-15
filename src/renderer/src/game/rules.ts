@@ -8,11 +8,11 @@ export interface Exhibit extends Pt { kind: Kind; face?: Face } // y = floor the
 export const GUARD_CHECKS = ['blink', 'head', 'talk', 'face'] as const
 export type GuardCheck = typeof GUARD_CHECKS[number]
 export interface GuardDef extends Pt { facing: number; zone: Rect; checks?: GuardCheck[]; warning?: number }
-export type PickupKind = 'heart' | 'speed' | 'invisibility'
+export type PickupKind = 'heart' | 'speed' | 'invisibility' | 'coin'
 export interface Pickup extends Pt { kind: PickupKind }
 export interface Level {
   spawn: Pt; exit: Pt; painting?: Pt; checkpoints: Pt[]; exhibits: Exhibit[]; guards: GuardDef[]; shadows: Rect[]
-  seed?: number; fakes?: Pt[]; pickups?: Pickup[]
+  seed?: number; fakes?: Pt[]; pickups?: Pickup[]; entrances?: Pt[]
 }
 
 export const PICKUP_TIME = { speed: 6, invisibility: 4 }
@@ -67,12 +67,42 @@ export type Guard = ReturnType<typeof newGuard>
 export const newState = (level: Level, rnd = Math.random) => ({
   guards: level.guards.map(() => newGuard(rnd)),
   seed: level.seed, openedFakes: new Set<Pt>(), usedPickups: new Set<Pickup>(),
-  hearts: 0, speed: 0, invisibility: 0,
+  hearts: 0, speed: 0, invisibility: 0, coins: 0,
   loot: false, sus: 0, dry: 0, peak: 0, blinks: 0, catches: 0, time: 0, paused: false,
   checkpoint: { ...level.spawn, loot: false },
   over: null as null | 'caught' | 'escaped', reason: ''
 })
 export type State = ReturnType<typeof newState>
+
+/** Times are seconds since the server's start. Each alarm extends the first watch that starts after it. */
+export function matchGuard(seed: number, index: number, time: number, alarms: readonly number[], warning = TUNE.warn): Guard {
+  const rnd = seededRandom(seed ^ Math.imul(index + 1, 0x9e3779b9))
+  let end = 0, alarm = 0
+  let away = rand(TUNE.away, rnd) + rnd() * 2
+  for (;;) {
+    end += away
+    if (time < end) return { phase: 'away', phaseLeft: end - time, watchT: 0, doubled: false }
+    end += warning
+    if (time < end) return { phase: 'warn', phaseLeft: end - time, watchT: 0, doubled: false }
+    const start = end
+    end += rand(TUNE.watch, rnd)
+    while (alarm < alarms.length && alarms[alarm] <= start) {
+      end += TUNE.doubleTake
+      alarm++
+    }
+    if (time < end) return { phase: 'watch', phaseLeft: end - time, watchT: time - start, doubled: false }
+    away = rand(TUNE.away, rnd)
+  }
+}
+
+export function syncMatchGuards(s: State, level: Level, time: number, alarms: readonly number[]): void {
+  s.guards.forEach((previous, i) => {
+    const guard = matchGuard(level.seed!, i, time, alarms, level.guards[i].warning)
+    guard.doubled = guard.phase === 'watch' && previous.phase === 'watch' &&
+      guard.watchT >= previous.watchT && previous.doubled
+    s.guards[i] = guard
+  })
+}
 
 export const inRect = (r: Rect, p: Pt): boolean => p.x >= r.x && p.x < r.x + r.w && p.y > r.y && p.y <= r.y + r.h
 const near = (a: Pt, b: Pt, dx: number, dy: number): boolean => Math.abs(a.x - b.x) <= dx && Math.abs(a.y - b.y) <= dy
@@ -110,7 +140,7 @@ export function step(s: State, level: Level, inp: Input, dt: number, rnd = Math.
   const watcher = s.invisibility > 0 ? undefined : guardOver(s, level, inp)
   const lit = watcher?.g.phase === 'watch' ? watcher : undefined
   // Fairness: losing the face while lit pauses everything and never counts against you.
-  s.paused = !!lit && !inp.faceOk
+  s.paused = !level.entrances && !!lit && !inp.faceOk
   if (s.paused) return ev
 
   s.time += dt
@@ -118,7 +148,7 @@ export function step(s: State, level: Level, inp: Input, dt: number, rnd = Math.
   s.invisibility = Math.max(0, s.invisibility - dt)
   if (inp.blink) s.dry = 0
   const wasWatching = s.guards.map((g) => g.phase === 'watch')
-  s.guards.forEach((g, i) => tickGuard(g, dt, rnd, level.guards[i].warning))
+  if (!level.entrances) s.guards.forEach((g, i) => tickGuard(g, dt, rnd, level.guards[i].warning))
   if (s.sus >= 85 && s.guards.some((g, i) => wasWatching[i] && g.phase === 'away')) ev.push('phew')
 
   if (level.painting && !s.loot && near(level.painting, inp, 16, 48)) { s.loot = true; ev.push('loot') }
@@ -153,6 +183,8 @@ export function step(s: State, level: Level, inp: Input, dt: number, rnd = Math.
       caught(s, level, why, ev, rnd)
       return ev
     }
+    // Match fairness: the shared clock can't pause, so a lost face while lit only skips the face checks.
+    if (!inp.faceOk) return ev
     const bump = (n: number, why: string, e: Event): void => { s.sus = Math.min(100, s.sus + n); s.reason = why; ev.push(e) }
     const mummy = ex.kind === 'mummy', armour = ex.kind === 'armour'
     const checksBlink = !mummy && !armour && checks.includes('blink')
@@ -174,7 +206,11 @@ export function step(s: State, level: Level, inp: Input, dt: number, rnd = Math.
     } else if (!mummy || inp.eyesClosed) {
       s.dry = Math.max(0, s.dry - TUNE.dryRecoverPerSec * dt)
     }
-    if (!g.doubled && s.sus >= TUNE.doubleTakeAt) { g.doubled = true; g.phaseLeft += TUNE.doubleTake; ev.push('doubleTake') }
+    if (!g.doubled && s.sus >= TUNE.doubleTakeAt) {
+      g.doubled = true
+      if (!level.entrances) g.phaseLeft += TUNE.doubleTake
+      ev.push('doubleTake')
+    }
     if (s.sus >= 100) {
       caught(s, level, s.reason, ev, rnd)
       return ev
@@ -196,6 +232,8 @@ export function step(s: State, level: Level, inp: Input, dt: number, rnd = Math.
     if (pickup.kind === 'heart') {
       if (s.hearts >= 1) continue
       s.hearts++
+    } else if (pickup.kind === 'coin') {
+      s.coins++
     } else {
       s[pickup.kind] = PICKUP_TIME[pickup.kind]
     }
@@ -206,7 +244,8 @@ export function step(s: State, level: Level, inp: Input, dt: number, rnd = Math.
 }
 
 function resetGuards(s: State, level: Level, rnd: () => number): void {
-  Object.assign(s, { guards: level.guards.map(() => newGuard(rnd)), sus: 0, dry: 0, over: null, reason: '', paused: false })
+  if (!level.entrances) s.guards = level.guards.map(() => newGuard(rnd))
+  Object.assign(s, { sus: 0, dry: 0, over: null, reason: '', paused: false })
 }
 
 function caught(s: State, level: Level, why: string, ev: Event[], rnd: () => number): void {
@@ -239,7 +278,7 @@ export function respawn(s: State, level: Level, rnd = Math.random, tutorial = fa
 }
 
 /** Read a Level from the Tiled JSON written by tools/build-map.mjs (or edited in Tiled). */
-export function levelFromTiled(map: { layers: { name: string; objects?: TiledObject[] }[] }, seed?: number): Level {
+export function levelFromTiled(map: { layers: { name: string; objects?: TiledObject[] }[] }, seed?: number, playerIndex?: number): Level {
   const objs = map.layers.find((l) => l.name === 'objects')!.objects!
   const prop = (o: TiledObject, k: string) => o.properties?.find((p) => p.name === k)?.value as never
   const pt = (o: TiledObject): Pt => ({ x: o.x, y: o.y })
@@ -312,6 +351,11 @@ export function levelFromTiled(map: { layers: { name: string; objects?: TiledObj
     }
   }
   const portraits: Exhibit[] = level.exhibits.filter((e) => e.kind === 'portrait').map((e) => ({ ...e, face: face() }))
+  if (playerIndex !== undefined) {
+    level.entrances = objs.filter((o) => o.type === 'entrance').map(pt)
+    level.spawn = level.exit = level.entrances[playerIndex]
+    pickups.splice(0, pickups.length, ...pickups.filter((p) => p.kind === 'heart'), ...slots.filter((p) => p.kind === 'coin'))
+  }
   return { ...level, seed, painting, fakes, pickups, exhibits: portraits.concat(allStands) }
 }
 interface TiledObject { type: string; x: number; y: number; width?: number; height?: number; properties?: { name: string; value: unknown }[] }

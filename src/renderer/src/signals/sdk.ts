@@ -53,6 +53,7 @@ async function connect(onCameraEnded: () => void): Promise<void> {
   })
   sdk = instance
   let frame = DEFAULT_FRAME
+  let cancelled = false
   const endIfCurrent = () => {
     if (sdk === instance && !stopping) onCameraEnded()
   }
@@ -62,8 +63,12 @@ async function connect(onCameraEnded: () => void): Promise<void> {
   })
 
   instance.on('streamAvailable', (stream) => {
-    // The SDK clones the track after this callback. Let the pending stop release it.
-    if (stopping) return
+    if (stopping) {
+      cancelled = true
+      instance.destroy()
+      sdk = undefined
+      return
+    }
     const video = (sdkSignals.source as HTMLVideoElement | null) ?? document.createElement('video')
     video.muted = true
     video.playsInline = true
@@ -91,7 +96,11 @@ async function connect(onCameraEnded: () => void): Promise<void> {
     console.error('[sdk]', code, apiKey ? message.replaceAll(apiKey, '[redacted]') : message)
   })
 
-  await instance.start()
+  try {
+    await instance.start()
+  } catch (error) {
+    if (!cancelled) throw error
+  }
 }
 
 export function startSdk(onCameraEnded: () => void): Promise<void> {

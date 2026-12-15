@@ -4,19 +4,38 @@ import { WebSocket, WebSocketServer } from 'ws'
 import { MAX_MESSAGE_BYTES, MAX_PLAYERS, ROOM_LETTERS, parseClientMessage } from '../src/shared/protocol.mts'
 
 const ROOM_IDLE_MS = 10 * 60_000
+const SOCKET_IDLE_MS = 60_000
 const START_DELAY_MS = 4_000
 const RATE_PER_SECOND = 30
+const MAX_CONNECTIONS = 256
+const MAX_ROOMS = 128
+const MAX_BUFFERED_BYTES = 64_000
+const JOIN_COOLDOWN_MS = 1_000
+const MAX_FAILED_JOINS = 5
 
-export function createRoomServer({ idleMs = ROOM_IDLE_MS } = {}) {
+export function createRoomServer({
+  idleMs = ROOM_IDLE_MS, startDelayMs = START_DELAY_MS, socketIdleMs = SOCKET_IDLE_MS,
+  maxConnections = MAX_CONNECTIONS, maxRooms = MAX_ROOMS, joinCooldownMs = JOIN_COOLDOWN_MS
+} = {}) {
   const http = createServer((req, res) => {
     const healthy = req.method === 'GET' && req.url === '/health'
     res.writeHead(healthy ? 200 : 404, { 'Content-Type': 'text/plain' })
     res.end(healthy ? 'OK' : 'Not found')
   })
-  const sockets = new WebSocketServer({ server: http, maxPayload: MAX_MESSAGE_BYTES })
+  const sockets = new WebSocketServer({
+    server: http, maxPayload: MAX_MESSAGE_BYTES,
+    verifyClient: (_info, done) => done(sockets.clients.size < maxConnections, 503)
+  })
+  // ws forwards the HTTP server's errors. The caller handles them on http.
+  sockets.on('error', () => {})
   const rooms = new Map()
+  const unattached = new Map()
+  const epoch = Date.now() - performance.now()
+  const serverTime = () => Math.floor(epoch + performance.now())
   const send = (socket, message) => {
-    if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify(message))
+    if (socket.readyState !== WebSocket.OPEN) return
+    if (socket.bufferedAmount > MAX_BUFFERED_BYTES) socket.terminate()
+    else socket.send(JSON.stringify(message))
   }
 
   const broadcastLobby = (room) => {
@@ -25,6 +44,14 @@ export function createRoomServer({ idleMs = ROOM_IDLE_MS } = {}) {
       send(member.socket, { type: 'lobby', code: room.code, playerId: member.id, players })
     }
   }
+  const broadcast = (room, message, except) => {
+    for (const member of room.members) if (member !== except) send(member.socket, message)
+  }
+  const rank = (room) => {
+    const standings = [...room.match.standings].sort((a, b) =>
+      (a.escapedAt ?? Infinity) - (b.escapedAt ?? Infinity) || Number(!!a.left) - Number(!!b.left))
+    broadcast(room, { type: 'ranking', standings })
+  }
 
   sockets.on('connection', (socket) => {
     const player = { id: randomUUID(), socket, name: '', ready: false }
@@ -32,15 +59,27 @@ export function createRoomServer({ idleMs = ROOM_IDLE_MS } = {}) {
     // Start with a small burst allowance and refill it at 30 messages/second.
     let tokens = RATE_PER_SECOND
     let lastMessage = performance.now()
+    let lastJoin = -Infinity
+    let failedJoins = 0
+    unattached.set(socket, lastMessage)
     const error = (message) => send(socket, { type: 'error', message })
     const leave = () => {
       if (!room) return
       room.members.splice(room.members.indexOf(player), 1)
       if (!room.members.length) rooms.delete(room.code)
-      else if (!room.started) broadcastLobby(room)
+      else if (room.match) {
+        const standing = room.match.standings.find(({ id }) => id === player.id)
+        standing.left = true
+        broadcast(room, { type: 'left', playerId: player.id })
+        rank(room)
+      } else broadcastLobby(room)
       room = undefined
+      if (socket.readyState === WebSocket.OPEN) unattached.set(socket, performance.now())
     }
-    socket.on('close', leave)
+    socket.on('close', () => {
+      leave()
+      unattached.delete(socket)
+    })
     socket.on('error', () => socket.terminate())
     socket.on('message', (raw, binary) => {
       const now = performance.now()
@@ -54,20 +93,30 @@ export function createRoomServer({ idleMs = ROOM_IDLE_MS } = {}) {
       }
       tokens--
       if (room) room.active = now
+      else unattached.set(socket, now)
       if (message.type === 'ping') {
-        send(socket, { type: 'pong', now: Date.now() })
+        send(socket, { type: 'pong', now: serverTime() })
         return
       }
       switch (message.type) {
         case 'create':
         case 'join': {
           if (room) return error('Leave your room first.')
+          if (message.type === 'create' && rooms.size >= maxRooms) return error('Too many rooms. Try again later.')
+          if (message.type === 'join') {
+            if (now - lastJoin < joinCooldownMs) return error('Wait a second before trying again.')
+            lastJoin = now
+          }
           const target = message.type === 'create' ? makeRoom(rooms, now) : rooms.get(message.code)
-          if (!target) return error(message.type === 'join' ? 'Room not found.' : 'Try again in a moment.')
-          if (target.started) return error('The game already started.')
-          if (target.members.length >= MAX_PLAYERS) return error('Room is full.')
+          const problem = !target ? 'Room not found.' : target.match ? 'The game already started.'
+            : target.members.length >= MAX_PLAYERS ? 'Room is full.' : undefined
+          if (problem) {
+            if (message.type === 'join' && ++failedJoins >= MAX_FAILED_JOINS) return socket.terminate()
+            return error(message.type === 'create' ? 'Try again in a moment.' : problem)
+          }
           room = target
           room.active = now
+          unattached.delete(socket)
           player.name = message.name
           player.ready = false
           room.members.push(player)
@@ -79,19 +128,46 @@ export function createRoomServer({ idleMs = ROOM_IDLE_MS } = {}) {
           return
         case 'ready':
           if (!room) return error('Join a room first.')
-          if (room.started) return error('The game already started.')
+          if (room.match) return error('The game already started.')
           player.ready = message.ready
           broadcastLobby(room)
           return
         case 'start': {
           if (room?.members[0] !== player) return error('Only the host can start.')
-          if (room.started) return error('The game already started.')
+          if (room.match) return error('The game already started.')
           if (room.members.length < 2 || !room.members.every((member) => member.ready)) {
             return error('Wait for at least two ready players.')
           }
-          room.started = true
-          const start = { type: 'start', seed: randomInt(1000, 100_000), startAt: Date.now() + START_DELAY_MS }
-          for (const member of room.members) send(member.socket, start)
+          const start = { type: 'start', seed: randomInt(1000, 100_000), startAt: serverTime() + startDelayMs }
+          room.match = { startAt: start.startAt, standings: room.members.map(({ id }) => ({ id })) }
+          broadcast(room, start)
+          return
+        }
+        case 'state':
+        case 'caught':
+        case 'escaped':
+        case 'back': {
+          if (!room?.match) return
+          const at = serverTime()
+          if (at < room.match.startAt) return
+          const standing = room.match.standings.find(({ id }) => id === player.id)
+          if (message.type === 'back') {
+            if (standing.escapedAt === undefined) return
+            room.match = undefined
+            for (const member of room.members) member.ready = false
+            broadcastLobby(room)
+          } else if (standing.escapedAt === undefined && message.type === 'state') {
+            broadcast(room, { ...message, playerId: player.id }, player)
+          } else if (standing.escapedAt === undefined && message.type === 'caught') {
+            broadcast(room, { type: 'caught', playerId: player.id, at })
+          } else if (standing.escapedAt === undefined && message.type === 'escaped') {
+            standing.escapedAt = at
+            // Keep arrival order even when two messages land in the same millisecond.
+            room.match.standings.splice(room.match.standings.indexOf(standing), 1)
+            room.match.standings.push(standing)
+            rank(room)
+          }
+          return
         }
       }
     })
@@ -103,7 +179,10 @@ export function createRoomServer({ idleMs = ROOM_IDLE_MS } = {}) {
       if (now - room.active < idleMs) continue
       for (const { socket } of room.members) socket.terminate()
     }
-  }, Math.min(idleMs, 15_000))
+    for (const [socket, active] of unattached) {
+      if (now - active >= socketIdleMs) socket.terminate()
+    }
+  }, Math.min(idleMs, socketIdleMs, 15_000))
   timer.unref()
   http.on('close', () => clearInterval(timer))
   return { http, sockets }
@@ -114,7 +193,7 @@ function makeRoom(rooms, now) {
     let code = ''
     for (let i = 0; i < 4; i++) code += ROOM_LETTERS[randomInt(ROOM_LETTERS.length)]
     if (rooms.has(code)) continue
-    const room = { code, members: [], started: false, active: now }
+    const room = { code, members: [], active: now }
     rooms.set(code, room)
     return room
   }

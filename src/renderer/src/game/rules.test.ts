@@ -1,12 +1,79 @@
 import { expect, test } from 'vitest'
 import tutorialMap from '../maps/tutorial.json'
 import map from '../maps/grand-hall.json'
-import { exhibitAt, inRect, LESSON_AWAY, guardOver, levelFromTiled, newState, respawn, step, topFace, TUNE, type Input, type State } from './rules'
+import { exhibitAt, inRect, LESSON_AWAY, guardOver, levelFromTiled, matchGuard, newState, respawn, step, syncMatchGuards, topFace, TUNE, type Input, type State } from './rules'
 
 const level = levelFromTiled(map)
 const ex = level.exhibits.find((e) => e.y === level.spawn.y && e.face)! // first face exhibit on floor 1
 const g1 = level.guards.findIndex((g) => g.zone.y + g.zone.h === ex.y) // the floor-1 guard
 const idle: Input = { x: ex.x, y: ex.y, moving: false, blink: false, headMoved: false, talkStarted: false, face: ex.face ?? null, eyesClosed: false, faceOk: true }
+
+test('match guards agree through catches, respawns and local double takes', () => {
+  const aLevel = levelFromTiled(map, 1234, 0), bLevel = levelFromTiled(map, 1234, 1)
+  const a = newState(aLevel, () => 0), b = newState(bLevel, () => 0.9)
+  const phases = (s: State) => s.guards.map(({ phase, phaseLeft, watchT }) => ({ phase, phaseLeft, watchT }))
+  for (let t = 0; t < 45; t += 0.1) {
+    syncMatchGuards(a, aLevel, t, [])
+    syncMatchGuards(b, bLevel, t, [])
+    if (a.over) respawn(a, aLevel)
+    step(a, aLevel, { ...idle, ...aLevel.spawn, moving: true, faceOk: false }, 0.1)
+    const stand = bLevel.exhibits.find((e) => e.kind === 'statue' && e.face && guardOver(b, bLevel, e)?.g.phase === 'watch')
+    if (stand) {
+      b.sus = TUNE.doubleTakeAt
+      step(b, bLevel, { ...idle, ...stand, face: stand.face!, faceOk: false }, 0.1)
+    }
+    expect(phases(a)).toEqual(phases(b))
+    expect(a.paused || b.paused).toBe(false)
+  }
+  expect(a.catches).toBeGreaterThan(0)
+  expect(b.catches).toBe(0)
+})
+
+test('server alarm timestamps extend the next watch for every guard equally', () => {
+  const seed = 1234, alarms = [1, 1.5]
+  const aLevel = levelFromTiled(map, seed, 0), bLevel = levelFromTiled(map, seed, 3)
+  const a = newState(aLevel), b = newState(bLevel)
+  for (let i = 0; i < aLevel.guards.length; i++) {
+    let t = 1.5
+    while (matchGuard(seed, i, t, []).phase !== 'watch') t += 0.01
+    const base = matchGuard(seed, i, t, [])
+    expect(matchGuard(seed, i, t, alarms).phaseLeft - base.phaseLeft).toBeCloseTo(TUNE.doubleTake * 2)
+    expect(matchGuard(seed, i, t, [t + 0.1])).toEqual(base)
+    const after = t + base.phaseLeft + 0.1
+    syncMatchGuards(a, aLevel, after, alarms)
+    syncMatchGuards(b, bLevel, after, [...alarms])
+    expect(a.guards).toEqual(b.guards)
+    expect(a.guards[i].phase).toBe('watch')
+    expect(matchGuard(seed, i, after, []).phase).toBe('away')
+  }
+})
+
+test('four thieves have distinct exits, shared layouts and personal pickups', () => {
+  const levels = Array.from({ length: 4 }, (_, i) => levelFromTiled(map, 1234, i))
+  expect(new Set(levels.map(({ spawn }) => spawn.x)).size).toBe(4)
+  for (const level of levels) {
+    expect(level.exit).toEqual(level.spawn)
+    expect(level.painting).toEqual(levels[0].painting)
+    expect(level.pickups).toEqual(levels[0].pickups)
+    expect(level.pickups!.filter(({ kind }) => kind === 'coin')).toHaveLength(15)
+    expect(level.pickups!.filter(({ kind }) => kind !== 'coin').map(({ kind }) => kind)).toEqual(['heart'])
+  }
+  const [aLevel, bLevel] = levels, a = newState(aLevel), b = newState(bLevel)
+  const coin = aLevel.pickups!.find(({ kind }) => kind === 'coin')!
+  expect(step(a, aLevel, { ...idle, ...coin }, 0.1)).toContain('coin')
+  step(a, aLevel, { ...idle, ...coin }, 0.1)
+  respawn(a, aLevel)
+  expect(a.coins).toBe(1)
+  expect(b.coins).toBe(0)
+  expect(b.usedPickups.size).toBe(0)
+  step(b, bLevel, { ...idle, ...coin }, 0.1)
+  expect(b.coins).toBe(1)
+  a.loot = true
+  step(a, aLevel, { ...idle, ...bLevel.exit }, 0.1)
+  expect(a.over).toBeNull()
+  step(a, aLevel, { ...idle, ...aLevel.exit }, 0.1)
+  expect(a.over).toBe('escaped')
+})
 
 /** State where the floor-1 guard is mid-watch and every other guard is far from turning. */
 function watching(watchLeft = 3): State {
@@ -461,4 +528,17 @@ test('a used pick-up stays gone after a lantern reset and returns in a fresh run
   expect(s.speed).toBe(0)
   expect(step(s, hall, position, 0.01)).not.toContain('speed')
   expect(step(newState(hall), hall, position, 0.01)).toContain('speed')
+})
+
+test('in a match, losing the face while lit adds no suspicion but moving still gets you caught', () => {
+  const mLevel = levelFromTiled(map, 1234, 0)
+  const s = newState(mLevel)
+  const stand = mLevel.exhibits.find((e) => e.kind === 'statue' && e.face)!
+  const gi = mLevel.guards.findIndex((g) => inRect(g.zone, stand))
+  s.guards[gi] = { phase: 'watch', phaseLeft: 99, watchT: 5, doubled: true }
+  for (let i = 0; i < 30; i++) step(s, mLevel, { ...idle, ...stand, face: null, blink: true, headMoved: true, faceOk: false }, 0.1)
+  expect(s.sus).toBe(0)
+  expect(s.over).toBe(null)
+  step(s, mLevel, { ...idle, ...stand, moving: true, faceOk: false }, 0.1)
+  expect(s.over).toBe('caught')
 })

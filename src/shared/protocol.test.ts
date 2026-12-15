@@ -1,12 +1,17 @@
 import { describe, expect, it } from 'vitest'
 import { isThiefName, parseClientMessage } from './protocol.mjs'
 
+const state = { x: 455.25, y: 608, facing: -1, anim: 'climb', frozen: false, suspicion: 99, loot: true, caught: false, coins: 15 }
+
 describe('client messages', () => {
   it('accepts valid messages and trims names', () => {
     expect(parseClientMessage('{"type":"create","name":"  The Fox  "}')).toEqual({ type: 'create', name: 'The Fox' })
     expect(parseClientMessage('{"type":"join","name":"Élan","code":"ABYZ"}')).toEqual({ type: 'join', name: 'Élan', code: 'ABYZ' })
     expect(parseClientMessage('{"type":"ready","ready":false}')).toEqual({ type: 'ready', ready: false })
-    for (const type of ['start', 'leave', 'ping']) expect(parseClientMessage(JSON.stringify({ type }))).toEqual({ type })
+    for (const type of ['start', 'leave', 'ping', 'caught', 'escaped', 'back']) {
+      expect(parseClientMessage(JSON.stringify({ type }))).toEqual({ type })
+    }
+    expect(parseClientMessage(JSON.stringify({ type: 'state', state }))).toEqual({ type: 'state', state })
     expect(isThiefName('1234567890123456')).toBe(true)
   })
 
@@ -19,5 +24,21 @@ describe('client messages', () => {
     '{"type":"ready","ready":1}', '{"type":"start","host":true}', '{"type":"leave","playerId":"spoof"}'
   ])('rejects %s', (raw) => {
     expect(parseClientMessage(raw)).toBeUndefined()
+  })
+
+  it.each([
+    { x: -1 }, { x: 1025 }, { y: 641 }, { y: null }, { facing: 0 }, { anim: 'fly' },
+    { suspicion: 101 }, { suspicion: '99' }, { frozen: 1 }, { loot: 'true' }, { caught: null },
+    { coins: 16 }, { coins: 0.5 }, { coins: undefined }, { playerId: 'fake' }
+  ])('rejects invalid state fields %o', (fields) => {
+    expect(parseClientMessage(JSON.stringify({ type: 'state', state: { ...state, ...fields } }))).toBeUndefined()
+  })
+
+  it('rejects oversized state and self-reported timestamps', () => {
+    const raw = JSON.stringify({ type: 'state', state })
+    expect(parseClientMessage(' '.repeat(2048) + raw)).toBeUndefined()
+    expect(parseClientMessage(raw.replace('455.25', '1e999'))).toBeUndefined()
+    expect(parseClientMessage('{"type":"caught","at":123}')).toBeUndefined()
+    expect(parseClientMessage('{"type":"escaped","at":123}')).toBeUndefined()
   })
 })

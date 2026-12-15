@@ -10,17 +10,70 @@ import { randomThiefName } from './thief-name'
 import { uiText } from './title'
 import {
   isRoomCode, isThiefName, MAX_NAME_LENGTH, MAX_PLAYERS, ROOM_LETTERS,
-  type ClientMessage, type Lobby, type ServerMessage, type Start
+  type ClientMessage, type Lobby, type ServerMessage, type Standing, type Start, type ThiefState
 } from '../../shared/protocol.mjs'
 
 const serverUrl = import.meta.env.RENDERER_VITE_SERVER_URL || 'ws://localhost:8787'
 const unreachable = "Can't reach the server. Try again."
 const nonCodeLetter = new RegExp('[^' + ROOM_LETTERS + ']', 'g')
 
+export class Match {
+  readonly alarms: number[] = []
+  readonly thieves = new Map<string, ThiefState>()
+  readonly caughtAt = new Map<string, number>()
+  readonly left = new Set<string>()
+  standings: Standing[]
+  lobby?: Lobby
+  lost = false
+  private nextStateAt = 0
+
+  constructor(readonly socket: WebSocket, readonly room: Lobby, readonly start: Start, private clockOffset: number) {
+    this.standings = room.players.map(({ id }) => ({ id }))
+    socket.onmessage = ({ data }) => this.receive(JSON.parse(data) as ServerMessage)
+    socket.onclose = () => { this.lost = true }
+  }
+
+  get seconds(): number { return Math.max(0, (performance.now() + this.clockOffset - this.start.startAt) / 1000) }
+
+  send(message: ClientMessage): void {
+    if (this.socket.readyState === WebSocket.OPEN) this.socket.send(JSON.stringify(message))
+  }
+
+  sendState(state: ThiefState): void {
+    const now = performance.now()
+    if (now < this.nextStateAt) return
+    this.nextStateAt = now + 100
+    if (this.socket.bufferedAmount === 0) this.send({ type: 'state', state })
+  }
+
+  leave(): void {
+    this.send({ type: 'leave' })
+    this.socket.close()
+  }
+
+  private receive(message: ServerMessage): void {
+    switch (message.type) {
+      case 'state': this.thieves.set(message.playerId, message.state); break
+      case 'caught': {
+        const time = (message.at - this.start.startAt) / 1000
+        this.alarms.push(time)
+        this.caughtAt.set(message.playerId, time)
+        break
+      }
+      case 'left':
+        this.left.add(message.playerId)
+        this.thieves.delete(message.playerId)
+        break
+      case 'ranking': this.standings = message.standings; break
+      case 'lobby': this.lobby = message; break
+    }
+  }
+}
+
 export class Multiplayer extends Phaser.Scene {
   private socket?: WebSocket
   private lobby?: Lobby
-  private match?: Start
+  private match?: Match
   private deadline = 0
   private clockOffset = 0
   private timer?: Phaser.Time.TimerEvent
@@ -30,20 +83,27 @@ export class Multiplayer extends Phaser.Scene {
   private codeInput?: HTMLInputElement
   private name = ''
   private code = ''
-  private roomName = ''
+  private starting = false
   private status = ''
   private statusView?: Phaser.GameObjects.Text
 
   constructor() { super('Multiplayer') }
 
-  create(): void {
-    this.lobby = undefined
+  create(data?: { match?: Match; status?: string }): void {
+    this.lobby = data?.match?.lobby
     this.match = undefined
     this.code = ''
-    this.name = ''
-    this.status = ''
+    this.name = this.registry.get('thief') ?? ''
+    this.starting = false
+    this.status = data?.status ?? ''
+    if (data?.match) {
+      this.socket = data.match.socket
+      this.clockOffset = Date.now() - performance.now()
+      this.listen(this.socket)
+      this.ping()
+    }
     this.cameras.main.setOrigin(0).setZoom(SCALE)
-    this.draw()
+    this.draw(true)
     onMenuKey(this, (key) => {
       const focused = document.activeElement
       if (focused === this.nameInput || focused === this.codeInput) {
@@ -66,21 +126,22 @@ export class Multiplayer extends Phaser.Scene {
 
   update(): void {
     if (!this.match) return
+    if (this.match.lost) { this.reset('Connection lost.'); return }
     const seconds = Math.ceil((this.deadline - performance.now()) / 1000)
     if (seconds > 0) {
       this.countdown?.setText(String(seconds))
       return
     }
-    const { seed, startAt } = this.match
+    const match = this.match
     this.match = undefined
-    this.registry.set('thief', this.roomName)
+    this.socket = undefined
+    this.registry.set('thief', match.room.players.find(({ id }) => id === match.room.playerId)!.name)
     startSignals(() => endFaceSession(this.game))
-    // M9b: hand the live room socket and server clock to the shared match here.
-    this.scene.start('Heist', { map: 'hall', seed, startAt })
+    this.scene.start('Heist', { map: 'hall', seed: match.start.seed, match })
   }
 
-  private draw(): void {
-    const selected = this.menu?.selected ?? 0
+  private draw(resetSelection = false): void {
+    const selected = resetSelection ? 0 : this.menu?.selected ?? 0
     for (const child of [...this.children.getChildren()]) child.destroy()
     this.nameInput = undefined
     this.codeInput = undefined
@@ -111,19 +172,14 @@ export class Multiplayer extends Phaser.Scene {
       }
       const rows = [
         { label: me.ready ? 'Cancel ready' : 'Ready', action: () => this.send({ type: 'ready', ready: !me.ready }) },
-        ...(me.host ? [{ label: 'Start', action: canStart ? () => this.send({ type: 'start' }) : undefined }] : []),
+        ...(me.host ? [{ label: 'Start', action: canStart ? () => this.startMatch() : undefined }] : []),
         { label: 'Leave', tag: 'Esc', action: () => this.back() }
       ]
       this.menu = menuRows(this, 96, 183, 288, 19, rows, uiText(3))
       if (rows[selected]?.action) this.menu.select(selected, false)
     } else {
-      const scanName = this.registry.get('thief') as string | undefined
-      if (scanName && isThiefName(scanName)) {
-        this.add.text(110, 73, 'Thief: ' + scanName, uiText(3)).setOrigin(0, 0.5)
-      } else {
-        this.nameInput = this.field('Thief name', 73, MAX_NAME_LENGTH, this.name, 'Random name')
-        this.nameInput.addEventListener('input', () => { this.name = this.nameInput!.value })
-      }
+      this.nameInput = this.field('Thief name', 73, MAX_NAME_LENGTH, this.name, 'Random name')
+      this.nameInput.addEventListener('input', () => { this.name = this.nameInput!.value })
       this.codeInput = this.field('Room code', 105, 4, this.code, '4 letters')
       this.codeInput.addEventListener('input', () => {
         this.code = this.codeInput!.value.toUpperCase().replace(nonCodeLetter, '').slice(0, 4)
@@ -166,14 +222,12 @@ export class Multiplayer extends Phaser.Scene {
       this.codeInput?.focus()
       return
     }
-    const scanName = this.registry.get('thief') as string | undefined
-    const name = (scanName && isThiefName(scanName) ? scanName : this.name.trim()) || randomThiefName()
+    const name = this.name.trim() || randomThiefName()
     if (!isThiefName(name)) {
       this.showStatus('Use up to 16 printable characters.')
       this.nameInput?.focus()
       return
     }
-    this.roomName = name
     this.nameInput?.blur()
     this.codeInput?.blur()
     this.showStatus('Connecting...')
@@ -188,32 +242,44 @@ export class Multiplayer extends Phaser.Scene {
       this.close()
       this.showStatus(unreachable)
     })
-    let pingAt = 0
     socket.onopen = () => {
       if (this.socket !== socket) return
-      pingAt = performance.now()
-      this.send({ type: 'ping' })
+      this.ping()
       this.send(type === 'create' ? { type, name } : { type, name, code: this.code })
     }
+    this.listen(socket)
+  }
+
+  private pingAt = 0
+
+  private ping(): void {
+    this.pingAt = performance.now()
+    this.send({ type: 'ping' })
+  }
+
+  private listen(socket: WebSocket): void {
     socket.onmessage = ({ data }) => {
       if (this.socket !== socket) return
       const message = JSON.parse(data) as ServerMessage
       if (message.type === 'pong') {
-        this.clockOffset = message.now - (pingAt + performance.now()) / 2
+        this.clockOffset = message.now - (this.pingAt + performance.now()) / 2
         return
       }
       this.timer?.remove()
       if (message.type === 'error') {
+        this.starting = false
         if (!this.lobby) this.close()
         this.showStatus(message.message)
       } else if (message.type === 'lobby') {
+        const previous = this.lobby?.players.find(({ id }) => id === message.playerId)
+        const me = message.players.find(({ id }) => id === message.playerId)
         this.lobby = message
         this.status = ''
-        this.draw()
-      } else if (message.type === 'start') {
-        this.match = message
+        this.draw(!previous || previous.host !== me?.host)
+      } else if (message.type === 'start' && this.lobby) {
+        this.match = new Match(socket, this.lobby, message, this.clockOffset)
         this.deadline = message.startAt - this.clockOffset
-        this.draw()
+        this.draw(true)
       }
     }
     socket.onclose = () => {
@@ -227,6 +293,12 @@ export class Multiplayer extends Phaser.Scene {
     if (this.socket?.readyState === WebSocket.OPEN) this.socket.send(JSON.stringify(message))
   }
 
+  private startMatch(): void {
+    if (this.starting) return
+    this.starting = true
+    this.send({ type: 'start' })
+  }
+
   private back(): void {
     if (this.socket) {
       if (this.lobby) this.send({ type: 'leave' })
@@ -237,9 +309,10 @@ export class Multiplayer extends Phaser.Scene {
   private reset(message: string): void {
     this.close()
     this.match = undefined
+    this.starting = false
     this.lobby = undefined
     this.status = message
-    this.draw()
+    this.draw(true)
   }
 
   private close(): void {

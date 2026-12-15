@@ -13,12 +13,19 @@ export class Settings extends Phaser.Scene {
   create({ from }: { from: 'Title' | 'Heist' }): void {
     this.scene.bringToTop()
     this.cameras.main.setOrigin(0).setZoom(SCALE)
+    const heist = from === 'Heist' ? this.scene.get('Heist') as Heist : undefined
+    const inMatch = !!heist?.match
     this.add.rectangle(0, 0, W, H, PAL.night0, 0.67).setOrigin(0)
-    drawMuseumFrame(this.add.graphics(), 95, 43, 290, 184)
+    drawMuseumFrame(this.add.graphics(), 95, 43, 290, inMatch ? 137 : 184)
     this.add.text(115, 54, 'Settings', uiText(6, PAL.gold3))
 
     let replay = false
     const close = () => {
+      if (inMatch) {
+        heist!.input.keyboard!.resetKeys()
+        this.scene.stop()
+        return
+      }
       if (from === 'Heist' && replay) {
         const { returnToMultiplayer } = this.scene.get('Heist') as Heist
         this.scene.stop('Hud')
@@ -43,17 +50,20 @@ export class Settings extends Phaser.Scene {
     const menu = menuRows(this, 111, 99, 258, 24, [
       { label: 'Volume', action: () => changeVolume(10) },
       { label: 'Sound', action: () => { toggleMute(this); refresh() } },
-      { label: 'Replay tutorial', action: () => {
-        setTutorialDone(this, false)
-        for (const key of Object.keys(this.registry.getAll())) {
-          if (key.startsWith('coach-seen-')) this.registry.remove(key)
-        }
-        replay = true
-        menu.setLabel(2, 'Replay tutorial  On')
-      } },
-      ...(from === 'Heist' ? [{ label: 'Quit to title', action: quitToTitle }] : []),
-      { label: 'Back', tag: 'Esc', action: close }
+      ...(inMatch ? [{ label: 'Leave room', action: () => heist!.exitMatch(true) }] : [
+        { label: 'Replay tutorial', action: () => {
+          setTutorialDone(this, false)
+          for (const key of Object.keys(this.registry.getAll())) {
+            if (key.startsWith('coach-seen-')) this.registry.remove(key)
+          }
+          replay = true
+          menu.setLabel(2, 'Replay tutorial  On')
+        } },
+        ...(from === 'Heist' ? [{ label: 'Quit to title', action: quitToTitle }] : []),
+        { label: 'Back', tag: 'Esc', action: close }
+      ])
     ], uiText(3))
+    if (inMatch) this.add.text(115, 157, 'Esc to close', uiText(2, PAL.marble3))
     const sliderX = 240, sliderWidth = 84
     this.add.rectangle(sliderX, 99, sliderWidth, 8, PAL.night0).setOrigin(0, 0.5)
       .setStrokeStyle(1, PAL.night5)
