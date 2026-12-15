@@ -10,7 +10,8 @@ async function createWindow(): Promise<void> {
     )
   }
   const { bindSmartSpectraIpc } = await import('@smartspectra/node-sdk/main')
-  const hash = process.env.PROBE ? 'probe' : (process.env.HASH ?? '') // HASH: dev-only, e.g. spawn=1448,608
+  const hash = app.isPackaged ? '' : process.env.PROBE ? 'probe' : (process.env.HASH ?? '') // e.g. sim,spawn=216,608
+  const screenshot = app.isPackaged ? undefined : process.env.SHOT
   const win = new BrowserWindow({
     width: 1440,
     height: 810, // 3x the 480x270 base
@@ -20,7 +21,7 @@ async function createWindow(): Promise<void> {
       preload: require.resolve('@smartspectra/node-sdk/preload'),
       contextIsolation: true,
       sandbox: true,
-      backgroundThrottling: !hash.includes('autoplay')
+      backgroundThrottling: !hash.includes('autoplay') && !screenshot
     }
   })
   bindSmartSpectraIpc(win)
@@ -28,8 +29,8 @@ async function createWindow(): Promise<void> {
   // Dev only, so the agent can check visuals without a person at the keyboard:
   //   SHOT=/dir/name  SHOT_MS=3000,6000      -> /dir/name-3000.png, /dir/name-6000.png
   //   KEYS="0:Right:down,1500:Right:up,..."   -> scripted key presses (ms:keyCode:down|up)
-  if (process.env.SHOT) for (const ms of (process.env.SHOT_MS ?? '3000').split(',')) {
-    setTimeout(async () => require('node:fs').writeFileSync(`${process.env.SHOT}-${ms}.png`, (await win.webContents.capturePage()).toPNG()), Number(ms))
+  if (screenshot) for (const ms of (process.env.SHOT_MS ?? '3000').split(',')) {
+    setTimeout(async () => require('node:fs').writeFileSync(`${screenshot}-${ms}.png`, (await win.webContents.capturePage()).toPNG()), Number(ms))
   }
   for (const k of process.env.KEYS?.split(',') ?? []) {
     const [ms, keyCode, dir] = k.split(':')

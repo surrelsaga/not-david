@@ -66,6 +66,8 @@ export class Bot {
   tick(v: View): Controls {
     const c: Controls = { dir: 0, up: false, down: false, jump: false, respawn: false }
     const { feet, s } = v
+    const ex = exhibitAt(v.level, feet)
+    sim.eyesClosed = ex?.kind === 'mummy' && guardOver(s, v.level, feet)?.g.phase !== 'away'
     const cpKey = `${s.checkpoint.x},${s.checkpoint.y},${s.checkpoint.loot}`
     if (cpKey !== this.cpKey) { if (this.cpKey) this.log(`checkpoint ${cpKey}`, v); this.cpKey = cpKey; this.lastCp = this.i }
     if (s.over === 'caught') {
@@ -95,8 +97,7 @@ export class Bot {
       if (done) this.next()
       else { c.up = step.climb < 0; c.down = step.climb > 0 }
     } else {
-      const ex = exhibitAt(v.level, feet)
-      if (ex) sim.expression = { happy: 0, neutral: 0, surprise: 0, [ex.face]: 100 }
+      if (ex?.face) sim.expression = { happy: 0, neutral: 0, surprise: 0, [ex.face]: 100 }
       const g = guardOver(s, v.level, step.for ?? feet)?.g
       if (g && g.phase !== 'away') this.sawActive = true
       const alsoClear = !step.also || guardOver(s, v.level, step.also)?.g.phase !== 'watch' && guardOver(s, v.level, step.also)?.g.phase !== 'warn'

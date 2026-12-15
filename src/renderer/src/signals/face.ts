@@ -46,15 +46,26 @@ function distance(a: Point | undefined, b: Point | undefined): number {
   return Math.hypot((a?.x ?? NaN) - (b?.x ?? NaN), (a?.y ?? NaN) - (b?.y ?? NaN))
 }
 
-export function eyeOpenness(points: readonly Point[] | null | undefined): number | null {
+function eyeRatios(points: readonly Point[] | null | undefined): number[] | null {
   if (!points || points.length < 478) return null
+  const ratios = EYES.map(([a, b, c, d, e, f]) =>
+    (distance(points[b], points[f]) + distance(points[c], points[e])) / (2 * distance(points[a], points[d])))
+  return ratios.every(Number.isFinite) ? ratios : null
+}
 
-  let total = 0
-  for (const [a, b, c, d, e, f] of EYES) {
-    const width = distance(points[a], points[d])
-    total += (distance(points[b], points[f]) + distance(points[c], points[e])) / (2 * width)
+export function eyeOpenness(points: readonly Point[] | null | undefined): number | null {
+  const ratios = eyeRatios(points)
+  return ratios ? (ratios[0] + ratios[1]) / 2 : null
+}
+
+function trackEyeClosure(eye: { baseline: number; closed: boolean }, openness: number): void {
+  if (eye.baseline === 0) {
+    eye.baseline = openness
+    return
   }
-  return Number.isFinite(total) ? total / EYES.length : null
+  // Keep each eye's open EAR baseline throughout a closure, however long it lasts.
+  eye.closed = openness < (eye.closed ? 0.8 : 0.6) * eye.baseline
+  if (!eye.closed) eye.baseline += EAR_BASELINE_ALPHA * (openness - eye.baseline)
 }
 
 export function createEarBlinkState() {
@@ -101,6 +112,8 @@ export function createFaceState() {
     newestBlinkTimestamp: -Infinity,
     countedBlinkOnsets: [] as number[],
     earBlink: createEarBlinkState(),
+    eyes: EYES.map(() => ({ baseline: 0, closed: false })),
+    bothEyesClosed: false,
     earStartedAt: null as number | null,
     earTimestamp: -Infinity,
     earOpenSamples: 0,
@@ -177,8 +190,11 @@ export function applyFace(state: FaceState, face: FacePacket, frame: FrameSize):
     if (entry.timestamp == null) continue
     const at = timestamp(entry)
     if (!Number.isFinite(at) || at <= state.earTimestamp) continue
-    const openness = eyeOpenness(entry.value)
-    if (openness === null) continue
+    const ratios = eyeRatios(entry.value)
+    if (!ratios) continue
+    state.eyes.forEach((eye, i) => trackEyeClosure(eye, ratios[i]))
+    state.bothEyesClosed = state.eyes.every((eye) => eye.closed)
+    const openness = (ratios[0] + ratios[1]) / 2
 
     state.earStartedAt ??= at
     state.earTimestamp = at

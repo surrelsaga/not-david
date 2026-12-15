@@ -4,9 +4,9 @@ import map from '../maps/grand-hall.json'
 import { exhibitAt, LESSON_AWAY, guardOver, levelFromTiled, newState, respawn, step, topFace, TUNE, type Input, type State } from './rules'
 
 const level = levelFromTiled(map)
-const ex = level.exhibits.find((e) => e.y === level.spawn.y)! // first exhibit on floor 1
+const ex = level.exhibits.find((e) => e.y === level.spawn.y && e.face)! // first face exhibit on floor 1
 const g1 = level.guards.findIndex((g) => g.zone.y + g.zone.h === ex.y) // the floor-1 guard
-const idle: Input = { x: ex.x, y: ex.y, moving: false, blink: false, headMoved: false, talkStarted: false, face: ex.face, faceOk: true }
+const idle: Input = { x: ex.x, y: ex.y, moving: false, blink: false, headMoved: false, talkStarted: false, face: ex.face ?? null, eyesClosed: false, faceOk: true }
 
 /** State where the floor-1 guard is mid-watch and every other guard is far from turning. */
 function watching(watchLeft = 3): State {
@@ -15,6 +15,47 @@ function watching(watchLeft = 3): State {
   Object.assign(s.guards[g1], { phase: 'watch', phaseLeft: watchLeft, watchT: 1 })
   return s
 }
+
+test('a mummy with closed eyes survives a full watch, even if the SDK reports a blink', () => {
+  const mummy = level.exhibits.find((e) => e.kind === 'mummy' && e.y === ex.y)!
+  const s = watching(3.8)
+  s.guards[g1].watchT = 0
+  s.dry = 80
+  for (let i = 0; i < 240; i++) {
+    step(s, level, { ...idle, ...mummy, face: null, eyesClosed: true, blink: i === 90 }, 1 / 60)
+  }
+  expect(s.guards[g1].phase).toBe('away')
+  expect(s).toMatchObject({ dry: 0, over: null, sus: 0, blinks: 0 })
+})
+
+test('a mummy with open eyes starts gaining suspicion after grace and gets caught', () => {
+  const mummy = level.exhibits.find((e) => e.kind === 'mummy' && e.y === ex.y)!
+  const s = watching(3.8)
+  s.guards[g1].watchT = 0
+  const open = { ...idle, ...mummy, face: null }
+  step(s, level, open, TUNE.grace)
+  expect(s.sus).toBe(0)
+  for (let i = 0; i < 180; i++) step(s, level, open, 1 / 60)
+  expect(s.over).toBe('caught')
+  expect(s.reason).toBe('You opened your eyes.\nMummies keep their eyes shut.')
+})
+
+test('armour ignores blinks and faces, but repeated head movement gets caught', () => {
+  const armour = level.exhibits.find((e) => e.kind === 'armour')!
+  const s = newState(level)
+  const guard = guardOver(s, level, armour)!.g
+  Object.assign(guard, { phase: 'watch', phaseLeft: 4, watchT: 1 })
+  s.dry = 90
+  const input = { ...idle, ...armour, face: 'surprise' as const }
+  step(s, level, { ...input, blink: true }, 1)
+  expect(s).toMatchObject({ over: null, sus: 0, blinks: 0 })
+  step(s, level, { ...input, headMoved: true }, 0.01)
+  expect(s.sus).toBe(TUNE.armourHead)
+  step(s, level, { ...input, headMoved: true }, 0.01)
+  step(s, level, { ...input, headMoved: true }, 0.01)
+  expect(s.reason).toBe('Your armour rattled.\nKeep your head still.')
+  expect(s.over).toBe('caught')
+})
 
 test('the map parses: spawn, exit, painting, checkpoints, exhibits, guards with zones', () => {
   expect(level.exhibits.length).toBeGreaterThan(10)
@@ -282,14 +323,14 @@ test.each([['Tutorial', tutorial], ['Grand Hall', level]] as const)(
   '%s exhibits support a full watch in their guard’s light',
   (_map, fixture) => {
     for (const exhibit of fixture.exhibits) {
-      const pos = { x: exhibit.x, y: exhibit.y - (exhibit.kind === 'statue' ? TUNE.plinthHeight : 0) }
+      const pos = { x: exhibit.x, y: exhibit.y - (exhibit.kind !== 'portrait' ? TUNE.plinthHeight : 0) }
       const s = newState(fixture, () => 1)
       const cover = guardOver(s, fixture, pos)!
       const label = `${exhibit.kind} at ${pos.x},${pos.y}`
       expect(cover, label).toBeDefined()
       expect(exhibitAt(fixture, pos), label).toBe(exhibit)
       Object.assign(cover.g, { phase: 'warn', phaseLeft: 0 })
-      const pose = { ...idle, ...pos, face: exhibit.face }
+      const pose = { ...idle, ...pos, face: exhibit.face ?? null, eyesClosed: exhibit.kind === 'mummy' }
       step(s, fixture, pose, 0.01, () => 1)
       expect(cover.g.phase, label).toBe('watch')
       for (let n = 0; n < 400 && cover.g.phase === 'watch'; n++) step(s, fixture, pose, 0.01, () => 1)

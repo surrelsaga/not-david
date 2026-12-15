@@ -1048,6 +1048,65 @@ export const DISPLAY_CASE = {
   }
 } as const satisfies SpriteSet<'default'>
 
+export const SPECIAL_EXHIBITS = {
+  mummy: {
+    size: { w: 16, h: 23 }, legend: PLINTH_LEGEND,
+    frames: { default: [
+      '......oooo......',
+      '....ooykykoo....',
+      '...oyyyyyykg....',
+      '..oykbdbdkygo...',
+      '..oykdcdckkgo...',
+      '..oykdbcbkygo...',
+      '..oykcdcdkygo...',
+      '..oykddcbkygo...',
+      '..oygkddgkygo...',
+      '..oydcgcckygo...',
+      '..oydcdcgkygo...',
+      '..oybdgcdkygo...',
+      '..oygcdcdkygo...',
+      '..oydcdbdkygo...',
+      '..oycdcdgkygo...',
+      '...oycdcgkgo....',
+      '...oydcdckgo....',
+      '...oycdcgkgo....',
+      '...oydcgckgo....',
+      '...oycdcdkgo....',
+      '....oydckgo.....',
+      '....oyyykgo.....',
+      '.....ooooo......'
+    ] }
+  },
+  armour: {
+    size: { w: 16, h: 23 }, legend: PLINTH_LEGEND,
+    frames: { default: [
+      '......oooo......',
+      '.....oddbco.....',
+      '....oddcbbbo....',
+      '....odcooobo....',
+      '....ocooooao....',
+      '.....ocbbao.....',
+      '...oodccbaooo...',
+      '..occdcbabcdbo..',
+      '.odcbodcaoacbao.',
+      '.odcoecbbbooabo.',
+      '.odcoedcbaoocbo.',
+      '.obboedcbaoocao.',
+      '.obcoobbaoobbao.',
+      '.oocoocbaoocoao.',
+      '..o..odbao..o...',
+      '.....obbao......',
+      '....odcoabo.....',
+      '....ocbobbo.....',
+      '....odcoaao.....',
+      '....ocboabo.....',
+      '....obcoabo.....',
+      '...odbo.obboo...',
+      '...oooo.ooooo...'
+    ] }
+  }
+} as const satisfies Record<'mummy' | 'armour', SpriteSet>
+
 export const SPRITES = {
   thief: THIEF,
   carriedPainting: {
@@ -1061,6 +1120,7 @@ export const SPRITES = {
   beanie: BEANIE,
   guard: GUARD,
   plinth: PLINTH,
+  ...SPECIAL_EXHIBITS,
   plaqueFaces: PLAQUE_FACES,
   portraitFrame: PORTRAIT_FRAME,
   goldenPainting: GOLDEN_PAINTING,

@@ -10,6 +10,7 @@ export interface Signals {
   validationCode: number // 0 = face OK; SDK ValidationCode otherwise
   validationHint: string // SDK hint text, '' when OK
   blinkCount: number // increments once per blink onset
+  eyesClosed: boolean // both eyes are shut, including during a long hold
   talking: boolean
   headOffset: number // 0..1+, distance of `head` from the calibrated baseline (0 when no baseline)
   head: HeadPose | null // latest pose, null when no face

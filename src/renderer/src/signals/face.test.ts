@@ -86,6 +86,25 @@ describe('applyEarBlink', () => {
 })
 
 describe('applyFace', () => {
+  it('reports both eyes closed through a three-second hold without flickering or counting a landmark blink', () => {
+    const state = createFaceState()
+    applyFace(state, { landmarks: openEyeSamples }, frame)
+    const sample = (timestamp: number, left: number, right = left) =>
+      applyFace(state, { landmarks: [{ timestamp, value: eyeMesh(left, right) }] }, frame)
+
+    sample(1_070_000, 0.5, 3)
+    expect(state.bothEyesClosed).toBe(false)
+    sample(1_100_000, 0.5)
+    for (let at = 1_150_000; at <= 4_100_000; at += 50_000) {
+      sample(at, at % 100_000 === 0 ? 1.75 : 1.85)
+      expect(state.bothEyesClosed).toBe(true)
+    }
+    sample(4_150_000, 3, 0.5)
+    expect(state.bothEyesClosed).toBe(false)
+    sample(4_200_000, 3)
+    expect(state.blinkCount).toBe(0)
+  })
+
   it('counts one SDK-only blink and ignores exact repeats across packets', () => {
     const state = createFaceState()
     const blink = { timestamp: { toString: () => '20' }, detected: true }

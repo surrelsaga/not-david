@@ -1,10 +1,10 @@
 // Game rules, no Phaser. Numbers from BUILD_PLAN §6; tune here.
 export type Face = 'happy' | 'neutral' | 'surprise'
-export type Kind = 'statue' | 'portrait'
+export type Kind = 'statue' | 'portrait' | 'mummy' | 'armour'
 export type Phase = 'away' | 'warn' | 'watch'
 export interface Pt { x: number; y: number }
 export interface Rect { x: number; y: number; w: number; h: number }
-export interface Exhibit extends Pt { kind: Kind; face: Face } // y = floor the feet stand on
+export interface Exhibit extends Pt { kind: Kind; face?: Face } // y = floor the feet stand on
 export const GUARD_CHECKS = ['blink', 'head', 'talk', 'face'] as const
 export type GuardCheck = typeof GUARD_CHECKS[number]
 export interface GuardDef extends Pt { facing: number; zone: Rect; checks?: GuardCheck[] }
@@ -12,7 +12,7 @@ export interface Level { spawn: Pt; exit: Pt; painting?: Pt; checkpoints: Pt[]; 
 
 export const TUNE = {
   away: [2.2, 4.2], warn: 1, watch: [2, 3.8], doubleTake: 2, grace: 0.3,
-  blink: 14, head: 20, talk: 38, wrongFacePerSec: 32,
+  blink: 14, head: 20, armourHead: 45, eyesOpenPerSec: 40, talk: 38, wrongFacePerSec: 32,
   drainPerSec: 6, dryPerSec: 26, dryRecoverPerSec: 30,
   doubleTakeAt: 50, exprThreshold: 50, reach: 18, plinthHeight: 14, exitReach: 10
 }
@@ -23,13 +23,14 @@ export const MOVED_IN_LIGHT = "You moved.\nDon't move in the light."
 export interface Input extends Pt { // player feet position
   moving: boolean // walking, jumping, falling or climbing
   blink: boolean // a blink happened since last step
+  eyesClosed: boolean
   headMoved: boolean // head crossed the threshold since last step
   talkStarted: boolean
   face: Face | null // strongest expression, if above threshold
   faceOk: boolean // validationCode === 0
 }
 
-export type Event = 'blink' | 'head' | 'talk' | 'wrongFace' | 'autoBlink' | 'doubleTake' | 'loot' | 'phew' | 'checkpoint'
+export type Event = 'blink' | 'head' | 'talk' | 'wrongFace' | 'eyesOpen' | 'autoBlink' | 'doubleTake' | 'loot' | 'phew' | 'checkpoint'
 
 const rand = ([a, b]: number[], rnd: () => number): number => a + (b - a) * rnd()
 const newGuard = (rnd: () => number) => ({ phase: 'away' as Phase, phaseLeft: rand(TUNE.away, rnd) + rnd() * 2, watchT: 0, doubled: false })
@@ -48,7 +49,7 @@ const near = (a: Pt, b: Pt, dx: number, dy: number): boolean => Math.abs(a.x - b
 
 export const exhibitAt = (level: Level, p: Pt): Exhibit | undefined =>
   level.exhibits.find((e) => near(e, p, TUNE.reach, 4)
-    || (e.kind === 'statue' && near({ x: e.x, y: e.y - TUNE.plinthHeight }, p, TUNE.reach, 4)))
+    || (e.kind !== 'portrait' && near({ x: e.x, y: e.y - TUNE.plinthHeight }, p, TUNE.reach, 4)))
 
 /** The guard whose light covers `p`, preferring one that's watching, then warning. Shadows (ladder shafts) are never lit. */
 export function guardOver(s: State, level: Level, p: Pt, includeShadows = false): { def: GuardDef; g: Guard } | undefined {
@@ -120,16 +121,24 @@ export function step(s: State, level: Level, inp: Input, dt: number, rnd = Math.
       return caught(s, why), ev
     }
     const bump = (n: number, why: string, e: Event): void => { s.sus = Math.min(100, s.sus + n); s.reason = why; ev.push(e) }
-    if (checks.includes('blink') && inp.blink) { s.blinks++; bump(TUNE.blink, 'You blinked.\nBlink only when the light is off.', 'blink') }
-    if (checks.includes('head') && inp.headMoved) bump(TUNE.head, 'You moved your head.\nKeep your head still.', 'head')
+    const mummy = ex.kind === 'mummy', armour = ex.kind === 'armour'
+    const checksBlink = !mummy && !armour && checks.includes('blink')
+    if (checksBlink && inp.blink) { s.blinks++; bump(TUNE.blink, 'You blinked.\nBlink only when the light is off.', 'blink') }
+    if (inp.headMoved && (armour || checks.includes('head'))) {
+      bump(armour ? TUNE.armourHead : TUNE.head,
+        armour ? 'Your armour rattled.\nKeep your head still.' : 'You moved your head.\nKeep your head still.', 'head')
+    }
     if (checks.includes('talk') && inp.talkStarted) bump(TUNE.talk, 'You talked.\nKeep your mouth closed.', 'talk')
-    if (checks.includes('face') && g.watchT > TUNE.grace && inp.face !== ex.face) {
+    if (mummy && g.watchT > TUNE.grace && !inp.eyesClosed) {
+      bump(TUNE.eyesOpenPerSec * dt, 'You opened your eyes.\nMummies keep their eyes shut.', 'eyesOpen')
+    }
+    if (!mummy && !armour && checks.includes('face') && g.watchT > TUNE.grace && inp.face !== ex.face) {
       bump(TUNE.wrongFacePerSec * dt, 'Wrong face.\nCopy the face on the sign.', 'wrongFace')
     }
-    if (checks.includes('blink')) {
+    if (checksBlink) {
       s.dry += TUNE.dryPerSec * dt
       if (s.dry >= 100) { s.dry = 0; s.blinks++; bump(TUNE.blink, 'Your eyes got tired.\nBlink when you see "!".', 'autoBlink') }
-    } else {
+    } else if (!mummy || inp.eyesClosed) {
       s.dry = Math.max(0, s.dry - TUNE.dryRecoverPerSec * dt)
     }
     if (!g.doubled && s.sus >= TUNE.doubleTakeAt) { g.doubled = true; g.phaseLeft += TUNE.doubleTake; ev.push('doubleTake') }

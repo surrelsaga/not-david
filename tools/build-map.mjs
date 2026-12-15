@@ -8,6 +8,7 @@
 //   <  guard looking left               >  guard looking right
 //   b  left-facing blink guard   t  left-facing talk guard   g  left-facing movement-only guard
 //   a  statue, neutral   s  statue, smile   x  statue, scream
+//   m  mummy             k  suit of armour
 //   U  empty display plinth   r  velvet rope
 //   c  checkpoint lantern on a divider column
 //   p  portrait, smile  n  portrait, neutral (max one per map)  q  portrait, scream
@@ -27,7 +28,7 @@ const layer = (name, gids) => ({
 })
 
 const CHECKS = { b: 'blink', t: 'talk', g: '' }
-const EXHIBIT = { a: ['statue', 'neutral'], s: ['statue', 'happy'], x: ['statue', 'surprise'], p: ['portrait', 'happy'], n: ['portrait', 'neutral'], q: ['portrait', 'surprise'] }
+const EXHIBIT = { m: ['mummy'], k: ['armour'], a: ['statue', 'neutral'], s: ['statue', 'happy'], x: ['statue', 'surprise'], p: ['portrait', 'happy'], n: ['portrait', 'neutral'], q: ['portrait', 'surprise'] }
 const props = (o) => Object.entries(o).map(([name, value]) => ({ name, type: typeof value === 'number' ? 'int' : 'string', value }))
 const objects = []
 let id = 1
@@ -56,7 +57,10 @@ rows.forEach((row, r) => [...row].forEach((ch, c) => {
     const checks = CHECKS[ch]
     add('guard', c, r, { facing: dir, ...zone(c, r, dir), ...(checks !== undefined ? { checks } : {}) })
   }
-  else if (EXHIBIT[ch]) add('exhibit', c, r, { kind: EXHIBIT[ch][0], face: EXHIBIT[ch][1] })
+  else if (EXHIBIT[ch]) {
+    const [kind, face] = EXHIBIT[ch]
+    add('exhibit', c, r, { kind, ...(face ? { face } : {}) })
+  }
 }))
 
 // Ladder shafts are in shadow: one rect per vertical run of H.

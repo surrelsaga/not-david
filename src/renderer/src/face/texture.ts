@@ -27,7 +27,32 @@ let lastLook: Look | undefined
 let skinPalette: SkinPalette | undefined
 let paletteAt = -Infinity
 
+export interface CaughtFace {
+  canvas: HTMLCanvasElement
+  caption: string
+}
+
+export const wallKey = 'wall-of-shame'
+export const wallTexture = (index: number): string => `caught-face-${index}`
+
+export function clearCaughtFaces(game: Phaser.Game): void {
+  const wall: CaughtFace[] | undefined = game.registry.get(wallKey)
+  wall?.forEach(({ canvas }, index) => {
+    const key = wallTexture(index)
+    if (game.textures.exists(key)) game.textures.remove(key)
+    canvas.width = canvas.height = 0
+  })
+  if (wall) wall.length = 0
+  game.registry.remove(wallKey)
+  if (game.textures.exists('caughtcam')) {
+    const snapshot = game.textures.get('caughtcam').getSourceImage() as HTMLCanvasElement
+    game.textures.remove('caughtcam')
+    snapshot.width = snapshot.height = 0
+  }
+}
+
 export function clearFace(game: Phaser.Game): void {
+  clearCaughtFaces(game)
   ctx.clearRect(0, 0, FACE_W, FACE_H)
   workCtx.clearRect(0, 0, WORK_W, WORK_H)
   for (const buffer of [raw, pixels, filtered]) buffer.data.fill(0)
@@ -36,11 +61,6 @@ export function clearFace(game: Phaser.Game): void {
   if (game.textures.exists('face')) {
     const texture = game.textures.get('face') as Phaser.Textures.CanvasTexture
     texture.clear()
-  }
-  if (game.textures.exists('caughtcam')) {
-    const snapshot = game.textures.get('caughtcam').getSourceImage() as HTMLCanvasElement
-    snapshot.width = snapshot.height = 0
-    game.textures.remove('caughtcam')
   }
 }
 

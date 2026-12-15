@@ -27,14 +27,19 @@ export const sim: Signals = {
   setBaseline() {},
   validationCode: 0,
   blinkCount: 0,
+  eyesClosed: false,
   get talking() { return performance.now() < talkUntil },
   get headOffset() { return performance.now() < headUntil ? 1 : 0 },
   expression: { happy: 0, neutral: 100, surprise: 0 }
 }
 
-// B blink · H head · T talk · 1 neutral 2 smile 3 scream · hold V = "face lost"
-addEventListener('keyup', (e) => { if (e.key.toLowerCase() === 'v') sim.validationCode = 0 })
-addEventListener('blur', () => { sim.validationCode = 0 })
+// B blink · H head · T talk · 1 neutral 2 smile 3 scream · hold E = eyes closed · hold V = face lost
+addEventListener('keyup', (e) => {
+  const key = e.key.toLowerCase()
+  if (key === 'v') sim.validationCode = 0
+  if (key === 'e') sim.eyesClosed = false
+})
+addEventListener('blur', () => { sim.validationCode = 0; sim.eyesClosed = false })
 addEventListener('keydown', (e) => {
   if (e.target instanceof HTMLInputElement) return
   if (e.repeat) return
@@ -45,6 +50,7 @@ addEventListener('keydown', (e) => {
   }
   if (k === 'h') headUntil = performance.now() + 400
   if (k === 't') talkUntil = performance.now() + 600
+  if (k === 'e') sim.eyesClosed = true
   if (k === 'v') sim.validationCode = 1
   const f = EXPR[k]
   if (f) sim.expression = { happy: 0, neutral: 0, surprise: 0, [f]: 100 }
@@ -70,7 +76,7 @@ function drawFace(): void {
   oval(x + 24, y - 38, 23, 12, '#4a2e20')
   for (const dx of [-20, 20]) {
     oval(x + dx, y - 13, 9, 2, '#5c3624')
-    if (performance.now() < blinkUntil) oval(x + dx, y - 4, 7, 1.5, '#2a1a14')
+    if (sim.eyesClosed || performance.now() < blinkUntil) oval(x + dx, y - 4, 7, 1.5, '#2a1a14')
     else {
       oval(x + dx, y - 4, 9, 6, '#f2ebde')
       oval(x + dx - 1, y - 4, 4, 6, '#0e0b1a')

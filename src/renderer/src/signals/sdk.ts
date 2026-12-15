@@ -17,6 +17,7 @@ export const sdkSignals: Signals = {
   validationCode: ValidationCode.kOk,
   validationHint: '',
   get blinkCount() { return session.face.blinkCount },
+  get eyesClosed() { return session.face.bothEyesClosed },
   get talking() { return session.face.talking },
   get expression() { return session.face.expression },
   get head() { return session.face.head },

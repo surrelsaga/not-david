@@ -10,7 +10,7 @@ else {
   const { Settings } = await import('./settings')
   const { loadAudio } = await import('./audio')
   await (await import('./art/font')).loadFont()
-  const directHall = import.meta.env.DEV && /autoplay|spawn=/.test(location.hash)
+  const directHall = /(?:^#|[,&])spawn=/.test(location.hash) || import.meta.env.DEV && location.hash.includes('autoplay')
   new Phaser.Game({
     type: Phaser.AUTO,
     parent: document.body,
