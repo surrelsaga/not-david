@@ -8,7 +8,7 @@
     "dev": "electron-vite dev",
     "build": "electron-vite build",
     "dist:mac": "electron-vite build && electron-builder --mac dmg --arm64",
-    "dist:win": "electron-vite build && electron-builder --win nsis --x64",
+    "dist:win": "test -f build/vc_redist.x64.exe || curl -fsSL -o build/vc_redist.x64.exe https://aka.ms/vs/17/release/vc_redist.x64.exe; electron-vite build && electron-builder --win nsis --x64",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "probe": "PROBE=1 electron-vite dev",

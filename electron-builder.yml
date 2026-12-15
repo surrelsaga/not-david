@@ -38,4 +38,5 @@ win:
     - "!node_modules/@smartspectra/node-sdk-darwin-*/**"
 nsis:
   oneClick: false
+  include: build/installer.nsh
   allowToChangeInstallationDirectory: true
