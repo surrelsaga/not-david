@@ -15,7 +15,7 @@ import {
   type ClientMessage, type Lobby, type ServerMessage, type Standing, type Start, type ThiefState
 } from '../../shared/protocol.mjs'
 
-const serverUrl = import.meta.env.RENDERER_VITE_SERVER_URL || 'ws://localhost:8787'
+const serverUrl = import.meta.env.RENDERER_VITE_SERVER_URL || 'wss://statue-heist.onrender.com'
 const unreachable = "Can't reach the server. Try again."
 const nonCodeLetter = new RegExp('[^' + ROOM_LETTERS + ']', 'g')
 export const shareFaceKey = 'multiplayer-share-face'

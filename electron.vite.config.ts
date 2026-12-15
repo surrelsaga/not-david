@@ -11,7 +11,7 @@ export default defineConfig(({ mode }) => ({
         order: 'pre',
         handler(html) {
           const env = loadEnv(mode, process.cwd(), 'RENDERER_VITE_')
-          const url = new URL(env.RENDERER_VITE_SERVER_URL || 'ws://localhost:8787')
+          const url = new URL(env.RENDERER_VITE_SERVER_URL || 'wss://statue-heist.onrender.com')
           if (url.protocol !== 'ws:' && url.protocol !== 'wss:') {
             throw new Error('RENDERER_VITE_SERVER_URL must use ws:// or wss://')
           }
