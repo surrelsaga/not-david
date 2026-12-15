@@ -3,11 +3,9 @@ import { createServer } from 'node:http'
 import { WebSocket, WebSocketServer } from 'ws'
 import { MAX_MESSAGE_BYTES, MAX_PLAYERS, MIN_MATCH_SECONDS, ROOM_LETTERS, parseClientMessage } from '../src/shared/protocol.mts'
 
-import { canAfford, coinInReach, priceFor } from '../src/shared/distractions.mts'
+import { canAfford, coinInReach, DISTRACTION_MS, priceFor } from '../src/shared/distractions.mts'
 import { checkpointInReach, exitInReach, levelFromTiled, paintingInReach } from '../src/shared/heist-rules.mts'
 import hall from '../src/renderer/src/maps/grand-hall.json' with { type: 'json' }
-
-const STATE_FRESH_MS = 400
 
 const ROOM_IDLE_MS = 10 * 60_000
 const SOCKET_IDLE_MS = 60_000
@@ -189,7 +187,7 @@ export function createRoomServer({
             member.openedFakes = new Set()
             member.foundPainting = member.reportedCaught = false
             member.state = undefined
-            member.lastDistractedFreeze = 0
+            member.distractedUntil = 0
             member.lastCaughtAt = -Infinity
             member.lastFaceAt = -Infinity
           }
@@ -199,21 +197,21 @@ export function createRoomServer({
         case 'distract': {
           const reject = (message) => send(socket, { type: 'distraction-rejected', message })
           if (!room?.match || serverTime() < room.match.startAt) return reject('The match has not started.')
-          const { targetId, kind, freeze } = message
+          const { targetId, kind } = message
           const target = room.members.find(({ id }) => id === targetId)
           const escaped = (id) => room.match.standings.some((row) => row.id === id && row.escapedAt !== undefined)
           if (escaped(player.id) || player.state?.caught) return reject('You cannot send right now.')
-          if (!target || target === player || escaped(targetId) || target.state?.freeze !== freeze ||
-              now - target.stateAt > STATE_FRESH_MS) return reject('That thief is not frozen.')
-          if (target.lastDistractedFreeze >= freeze) return reject('Already distracted this freeze.')
+          if (!target || target === player || escaped(targetId)) return reject('That thief is not in the race.')
+          const at = serverTime()
+          if (at < target.distractedUntil) return reject('That thief is busy.')
           const targetIsLeader = targetId === room.match.leaderId
           if (!canAfford(player.bank, kind, targetIsLeader)) return reject('Not enough coins.')
-          target.lastDistractedFreeze = freeze
+          target.distractedUntil = at + DISTRACTION_MS
           player.bank -= priceFor(kind, targetIsLeader)
           player.state = player.state && { ...player.state, coins: player.bank }
           if (player.state) broadcast(room, { type: 'state', playerId: player.id, state: player.state }, player)
           send(socket, { type: 'distraction-sent', targetId, kind, coins: player.bank })
-          send(target.socket, { type: 'distraction', from: player.name, freeze, kind })
+          broadcast(room, { type: 'distraction', from: player.name, targetId, kind, expiresAt: target.distractedUntil })
           log(room, 'distract', player.id, { target: targetId, kind })
           updateLeader(room)
           return
@@ -276,7 +274,6 @@ export function createRoomServer({
             player.reportedCaught = state.caught
             if (player.bank !== before) send(socket, { type: 'coins', coins: player.bank })
             player.state = { ...state, loot: player.hasLoot, coins: player.bank }
-            player.stateAt = now
             broadcast(room, { type: 'state', playerId: player.id, state: player.state }, player)
             updateLeader(room)
           } else if (standing.escapedAt === undefined && message.type === 'caught') {
@@ -285,7 +282,7 @@ export function createRoomServer({
             if (savedByHeart) log(room, 'heart', player.id)
             else player.hasLoot = player.checkpointLoot
             if (player.state) {
-              player.state = { ...player.state, loot: player.hasLoot, freeze: undefined, caught: !savedByHeart }
+              player.state = { ...player.state, loot: player.hasLoot, caught: !savedByHeart }
             }
             if (at - player.lastCaughtAt >= caughtCooldownMs && room.match.alarmCount < maxAlarms) {
               player.lastCaughtAt = at

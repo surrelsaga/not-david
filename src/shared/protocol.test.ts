@@ -36,6 +36,14 @@ describe('client messages', () => {
     expect(isThiefName('1234567890123456')).toBe(true)
   })
 
+  it('validates distraction requests with just a target and a kind', () => {
+    const message = { type: 'distract', targetId: '1e19cb89-6e04-4049-8090-737b0d3e0fda', kind: 'pigeon' }
+    expect(parseClientMessage(JSON.stringify(message))).toEqual(message)
+    expect(parseClientMessage(JSON.stringify({ ...message, freeze: 1 }))).toBeUndefined()
+    expect(parseClientMessage(JSON.stringify({ ...message, targetId: 'x'.repeat(36) }))).toBeUndefined()
+    expect(parseClientMessage(JSON.stringify({ ...message, kind: 'beetle' }))).toBeUndefined()
+  })
+
   it.each([
     '{', 'null', '[]', '{"type":"unknown"}', '{"type":"join","code":"ABCD"}',
     '{"type":"join","name":"Fox","code":"abcd"}', '{"type":"join","name":"Fox","code":"ABIO"}',

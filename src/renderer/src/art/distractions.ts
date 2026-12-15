@@ -67,60 +67,32 @@ export const SPIDER = {
   }
 } as const satisfies SpriteSet<SpiderFrame> & { anims: { walk: readonly SpiderFrame[] } }
 
-// Tile the 1 px strand vertically from the top edge to the spider's abdomen as it descends.
-export const SPIDER_STRAND = {
-  size: { w: 1, h: 6 },
-  legend: { l: 'moon1', m: 'moon0' },
-  frames: { default: ['l', 'm', 'm', 'l', 'm', 'm'] }
-} as const satisfies SpriteSet<'default'>
-
-const SLIME_LEGEND = { o: 'night0', d: 'slime0', m: 'slime0', h: 'slime1', w: 'slime1' } as const satisfies Legend
-
-// Repeat the strip at y=0 in screen coordinates and spawn drips under the low lobes.
-export const SLIME_EDGE = {
-  size: { w: 32, h: 9 },
-  legend: SLIME_LEGEND,
+export const SLIME_SPLAT = {
+  size: { w: 32, h: 18 },
+  legend: { d: 'slime0', m: 'slime1', h: 'slime2', w: 'marble4' },
   frames: {
     default: [
-      'mmmmmhhhhmmmmmmmmhhhhhhmmmmmmmmm',
-      'mhhhwmmmmmmmmmhhhwmmmmmmmmhhhmmm',
-      'mmmmmhhmmmmmmmhhmmmmmmmmhhmmmmmm',
-      'mmdmmmmmmmddddmmmmmmdddmmmmmmmmm',
-      'doooodmmdddoodmmmmmddooodmmmmddd',
-      '.....odddoo..oddmmddo...oddmoo..',
-      '......ooo.....odmdoo.....ooo....',
-      '...............odo..............',
-      '................o...............'
+      '.........................h......',
+      '.......m.................mm.....',
+      '.......mh...............md......',
+      '........md.....hh.....mmd.......',
+      '..h.....mmd...hmm....hmmd.......',
+      '..mm.....mmm..hmm...hmmm....m...',
+      '...dd...hmhmmmhmmmmhmmmmd..hmd..',
+      '......dhmhwmmmmmmhhmmmmmddmmd...',
+      '..dhmmmmmhmmmmmmhwwhmmmmmddd....',
+      'dmmmmhmmmmmmhmmmmmhhmmmmmmddd...',
+      '...dmmmmhwwhmmmmmmmmmmmdmmmdddd.',
+      '...dmmmmmhhmmmmdmmmmmmdddmmmm...',
+      '.dmmmdddmmmmmmmdmmmddd..ddmmdd..',
+      '..dmd...dmmmmmdddmmmdd....dmd...',
+      '...d.....dddmd..dmmmd......d....',
+      '.........dmd.....dmd........md..',
+      '.....md...d.......md............',
+      '..................d.............'
     ]
   }
 } as const satisfies SpriteSet<'default'>
-
-export type SlimeDripFrame = 'bead' | 'stretch' | 'detach' | 'fall'
-
-// 8 fps once per drip. Keep its anchor fixed through detach, then accelerate it downward from fall.
-export const SLIME_DRIP = {
-  size: { w: 8, h: 14 },
-  legend: SLIME_LEGEND,
-  anims: { drip: ['bead', 'stretch', 'detach', 'fall'] },
-  frames: {
-    bead: [
-      '..oddo..', '..ohmo..', '.ohmmdo.', '.owhmdo.', '..oddo..', '...oo...',
-      '........', '........', '........', '........', '........', '........', '........', '........'
-    ],
-    stretch: [
-      '..oddo..', '..ohmo..', '...mo...', '...mo...', '...ho...', '..ohmo..', '..owdo..',
-      '.ohmmdo.', '.ohmmdo.', '..oddo..', '...oo...', '........', '........', '........'
-    ],
-    detach: [
-      '...oo...', '...d....', '........', '........', '...o....', '...ho...', '..ohmo..',
-      '..ohmo..', '..owmdo.', '.ohmmdo.', '..odddo.', '...ooo..', '........', '........'
-    ],
-    fall: [
-      '........', '........', '........', '........', '........', '........', '........',
-      '...o....', '..oho...', '..owmo..', '.ohmmdo.', '.ohmddo.', '..oddo..', '...oo...'
-    ]
-  }
-} as const satisfies SpriteSet<SlimeDripFrame> & { anims: { drip: readonly SlimeDripFrame[] } }
 
 export type PigeonFrame = 'land0' | 'land1' | 'stand' | 'bob'
 
@@ -300,9 +272,7 @@ export const DISTRACTION_ICONS = {
 
 export const DISTRACTION_SPRITES = {
   spider: SPIDER,
-  spiderStrand: SPIDER_STRAND,
-  slimeEdge: SLIME_EDGE,
-  slimeDrip: SLIME_DRIP,
+  slimeSplat: SLIME_SPLAT,
   pigeon: PIGEON,
   pigeonSplat: PIGEON_SPLAT,
   fly: FLY,

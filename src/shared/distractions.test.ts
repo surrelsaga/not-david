@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { canAfford, DISTRACTION_PRICES, distractionDuringFreeze, priceFor } from './distractions.mjs'
+import { canAfford, DISTRACTION_PRICES, activeDistraction, priceFor } from './distractions.mjs'
 
 describe('distraction shop', () => {
   it('uses the same price at the exact balance and below it', () => {
@@ -20,11 +20,11 @@ describe('distraction shop', () => {
     }
   })
 
-  it('only displays effects during the designated freeze and respects the fly setting', () => {
-    const spider = { kind: 'spider', from: 'The Fox', freeze: 1 } as const
-    expect(distractionDuringFreeze(spider, 1, true)).toBe(spider)
-    expect(distractionDuringFreeze(spider, 2, true)).toBeUndefined()
-    expect(distractionDuringFreeze(spider, undefined, true)).toBeUndefined()
-    expect(distractionDuringFreeze({ ...spider, kind: 'fly' }, 1, false)).toBeUndefined()
+  it('only displays effects before expiry and respects the fly setting', () => {
+    const spider = { kind: 'spider', from: 'The Fox', expiresAt: 4000 } as const
+    expect(activeDistraction(spider, 3999, true)).toBe(spider)
+    expect(activeDistraction(spider, 4000, true)).toBeUndefined()
+    expect(activeDistraction(undefined, 1, true)).toBeUndefined()
+    expect(activeDistraction({ ...spider, kind: 'fly' }, 1, false)).toBeUndefined()
   })
 })

@@ -4,7 +4,7 @@ import { artKey } from './art/actors'
 import { drawMuseumFrame } from './art/panel'
 import { hex, PAL } from './art/palette'
 
-export type ShopTarget = { id: string; name: string; freeze?: number; leader: boolean }
+export type ShopTarget = { id: string; name: string; busy: boolean; leader: boolean }
 export const SHOP_BOARD = { x: 330, y: 23, width: 142, height: 28 }
 export const LEADER_STAR = '★'
 export const LEADER_STYLE = { fontFamily: 'sans-serif', color: hex(PAL.gold3) }
@@ -14,7 +14,7 @@ export const SHOP_ROWS = { x: SHOP_PANEL.x + 8, y: 111, width: 156, height: 65 }
 export function distractionShop(
   scene: Phaser.Scene, style: Phaser.Types.GameObjects.Text.TextStyle,
   coins: () => number, targets: () => ShopTarget[],
-  send: (kind: Distraction, target: ShopTarget, freeze: number) => void,
+  send: (kind: Distraction, target: ShopTarget) => void,
   onPick: () => void, blocked: () => boolean
 ) {
   const panel = scene.add.container().setDepth(30).setVisible(false)
@@ -31,7 +31,7 @@ export function distractionShop(
   const close = () => panel.setVisible(false)
   const enabled = (i: number) => {
     const target = targets()[i]
-    if (choice) return !!target?.freeze && canAfford(coins(), choice, target.leader)
+    if (choice) return !!target && !target.busy && canAfford(coins(), choice, target.leader)
     return canAfford(coins(), DISTRACTIONS[i], targets().some(({ leader }) => leader))
   }
   const pick = (i: number) => {
@@ -42,7 +42,7 @@ export function distractionShop(
       onPick()
     } else {
       const target = targets()[i]
-      send(choice, target, target.freeze!)
+      send(choice, target)
       close()
     }
   }
@@ -93,9 +93,9 @@ export function distractionShop(
     open, close,
     update() {
       if (!panel.visible) return
-      heading.setText(choice ? 'Pick a frozen thief' : 'Distractions')
+      heading.setText(choice ? 'Pick a thief' : 'Distractions')
       balance.setText(`${coins()} coins`)
-      footer.setText(choice && !targets().some(({ freeze }) => freeze) ? 'Wait for a thief to freeze.'
+      footer.setText(choice && !targets().length ? 'No thieves in the race.'
         : !choice && targets().some(({ leader }) => leader) ? 'Regular / leader price' : 'Arrows / Enter    Esc')
       if (!enabled(selected)) {
         const next = rows.findIndex((_, i) => enabled(i))
@@ -120,7 +120,7 @@ export function distractionShop(
         const amount = choice
           ? target?.leader ? `${discount} (${base})` : String(base)
           : hasLeader ? `${base} / ${discount} ` : String(base)
-        price.setVisible(visible).setColor(color).setText(amount)
+        price.setVisible(visible).setColor(color).setText(choice && target?.busy ? 'busy' : amount)
         star.setVisible(!!choice && !!target?.leader)
         icon.setVisible(!choice).setAlpha(allowed ? 1 : 0.4)
       })

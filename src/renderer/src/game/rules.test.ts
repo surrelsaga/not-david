@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { distractionDuringFreeze, DISTRACTIONS } from '../../../shared/distractions.mjs'
+import { activeDistraction, DISTRACTIONS } from '../../../shared/distractions.mjs'
 import tutorialMap from '../maps/tutorial.json'
 import map from '../maps/grand-hall.json'
 import { exhibitAt, inRect, LESSON_AWAY, guardOver, levelFromTiled, matchAlarmReadyAt, matchGuard, newState, respawn, step, syncMatchGuards, topFace, TUNE, type Input, type State } from './rules'
@@ -26,7 +26,7 @@ test('a distraction leaves suspicion and catches to the face and movement rules'
         state.sus = 90
       }
       const input = { ...idle, ...stand, face: stand.face!, moving }
-      expect(distractionDuringFreeze({ kind, from: 'The Fox', freeze: 1 }, 1, true)?.kind).toBe(kind)
+      expect(activeDistraction({ kind, from: 'The Fox', expiresAt: 4000 }, 1, true)?.kind).toBe(kind)
       expect(step(distracted, match, input, 0.05)).toEqual(step(clean, match, input, 0.05))
       expect([distracted.sus, distracted.over, distracted.catches]).toEqual([90, moving ? 'caught' : null, Number(moving)])
     }
@@ -672,4 +672,21 @@ test('match lost face accrues at 15 per lit second after the watch grace', () =>
   step(s, level, input, 0.07)
   expect(s.over).toBe('caught')
   expect(s.reason).toBe('Your face left the camera.\nStay in frame.')
+})
+
+test('a camera restart pauses lost-face suspicion during a match watch', () => {
+  const match = levelFromTiled(map, 1234, 0)
+  const state = newState(match)
+  syncMatchGuards(state, match, 6, [])
+  const stand = match.exhibits.find((exhibit) =>
+    exhibit.kind === 'statue' && guardOver(state, match, exhibit)?.g.phase === 'watch')!
+  expect(stand).toBeDefined()
+  const input = { ...idle, ...stand, faceOk: false, cameraRestarting: true }
+  state.sus = 90
+  expect(step(state, match, input, 0.1)).not.toContain('lostFace')
+  expect(state.sus).toBe(90)
+  expect(step(state, match, { ...input, cameraRestarting: false }, 0.1)).toContain('lostFace')
+  expect(state.sus).toBeGreaterThan(90)
+  step(state, match, { ...input, moving: true }, 0.1)
+  expect(state.over).toBe('caught')
 })

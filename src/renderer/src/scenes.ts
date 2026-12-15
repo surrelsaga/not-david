@@ -9,7 +9,7 @@ import { blinkIconAt, type Icon } from './art/icons'
 import { hex, PAL as C } from './art/palette'
 import { drawMuseumPanel } from './art/panel'
 import { GOLDEN_PAINTING, GUARD, PLINTH, PORTRAIT_FRAME, SPECIAL_EXHIBITS } from './art/sprites'
-import { GUARD_CHECKS, LESSON_AWAY, MOVED_IN_LIGHT, SPEED_MULTIPLIER, TUNE, exhibitAt, guardOver, inRect, levelFromTiled, matchGuard, newState, respawn, step, syncMatchGuards, topFace, type Event, type Exhibit, type GuardCheck, type GuardDef, type Level, type Pt, type State } from './game/rules'
+import { GUARD_CHECKS, LESSON_AWAY, MOVED_IN_LIGHT, SPEED_MULTIPLIER, TUNE, exhibitAt, guardOver, inRect, levelFromTiled, matchGuard, newState, respawn, step, syncMatchGuards, topFace, type Event, type Exhibit, type GuardCheck, type Level, type Pt, type State } from './game/rules'
 import { camera, signals, startSignals, stopSignals, usingCamera } from './signals'
 import { validationMessage } from './signals/messages'
 import { clearCaughtFaces, clearRemoteFaces, latestFaceTexture, localHeadTexture, receiveFace, snapshotFace, updateFace, wallKey, wallTexture, type CaughtFace } from './face/texture'
@@ -23,7 +23,7 @@ import { endFaceSession } from './face/session'
 import { openMultiplayer, setTutorialDone, tutorialDone } from './tutorial-progress'
 import { distractionShop, LEADER_STAR, LEADER_STYLE, SHOP_BOARD, SHOP_ROWS, type ShopTarget } from './distraction-shop'
 import { distractionView, fliesEnabled } from './distraction-view'
-import { distractionDuringFreeze, priceFor, type Distraction, type IncomingDistraction } from '../../shared/distractions.mjs'
+import { activeDistraction, DISTRACTION_MS, priceFor, type Distraction, type IncomingDistraction } from '../../shared/distractions.mjs'
 
 export const W = 480, H = 270
 export const SCALE = 3
@@ -77,7 +77,7 @@ const coachCopy = {
   mpShop: 'Press Q or click the board to open the shop.\nPick a distraction you can afford.',
   mpLeader: 'The leader costs 1 coin less to distract.',
   mpLog: 'The room log shows what everyone does.',
-  mpTarget: 'Pick your frozen friend to send it.',
+  mpTarget: 'Pick a thief to send it to.',
   mpPose: 'Move to this statue and stand still.\nYour friend will send you a spider.',
   mpFair: "Distractions can't get you caught.\nOnly your face can.",
   mpNoPause: 'The match keeps going in Settings.\nPress Esc to open or close the menu.',
@@ -113,8 +113,9 @@ export class Heist extends Phaser.Scene {
   match?: Match
   get isMpTutorial(): boolean { return this.mapKey === 'tutorialMp' }
   get shopCoins(): number { return this.match?.coins ?? this.s.coins }
+  get distractionNow(): number { return this.match?.now ?? performance.now() }
   get distraction(): IncomingDistraction | undefined {
-    return distractionDuringFreeze(this.match?.incoming ?? this.lessonIncoming, this.freeze, fliesEnabled())
+    return activeDistraction(this.match?.incoming ?? this.lessonIncoming, this.distractionNow, fliesEnabled())
   }
 
   private lesson: 'coins' | 'shop' | 'sending' | 'pose' | 'receive' | 'done' = 'coins'
@@ -129,9 +130,6 @@ export class Heist extends Phaser.Scene {
     bounds.height += 5
     return bounds
   }
-  private freeze?: number
-  private freezeSerial = 0
-  private freezeWatch?: { guard: GuardDef; watchT: number; start?: number }
   distractionCrown: Pt = { x: 0, y: 0 }
   get facing(): number { return this.direction }
   private peers = new Map<string, { thief: ReturnType<typeof addThief>; tag: Phaser.GameObjects.Text; caught: boolean }>()
@@ -223,9 +221,6 @@ export class Heist extends Phaser.Scene {
   create(): void {
     const { level } = this
     this.s = newState(level)
-    this.freeze = undefined
-    this.freezeSerial = 0
-    this.freezeWatch = undefined
     this.lesson = 'coins'
     this.lessonIncoming = undefined
     this.practiceLog = []
@@ -474,6 +469,7 @@ export class Heist extends Phaser.Scene {
       talkStarted: talking && !this.last.talking,
       face: topFace(signals.expression),
       canEscape: !this.isMpTutorial && (!match || time >= MIN_MATCH_SECONDS),
+      cameraRestarting: !!match && !!camera.message,
       faceOk: this.isMpTutorial || (signals.ready && signals.validationCode === 0)
     }, rulesDelta, this.isTutorial ? tutorialRandom : undefined, this.isTutorial ? previousX : undefined)
     const gotCaught = this.s.catches !== priorCatches
@@ -656,11 +652,11 @@ export class Heist extends Phaser.Scene {
 
   shopTargets(): ShopTarget[] {
     const match = this.match
-    if (!match) return [{ id: 'friend', name: PRACTICE_THIEF, leader: true, freeze: this.lesson === 'shop' ? 1 : undefined }]
-    return match.room.players.filter(({ id }) => id !== match.room.playerId).map(({ id, name }) => ({
+    if (!match) return [{ id: 'friend', name: PRACTICE_THIEF, leader: true, busy: false }]
+    return match.room.players.filter(({ id }) => id !== match.room.playerId && !match.left.has(id) &&
+      !match.standings.some((row) => row.id === id && row.escapedAt !== undefined)).map(({ id, name }) => ({
       id, name, leader: id === match.leaderId,
-      freeze: !match.left.has(id) && !match.standings.some((row) => row.id === id && row.escapedAt !== undefined) &&
-        performance.now() - (match.stateReceivedAt.get(id) ?? -Infinity) < 400 ? match.thieves.get(id)?.freeze : undefined
+      busy: (match.distractedUntil.get(id) ?? 0) > match.now
     }))
   }
 
@@ -673,9 +669,9 @@ export class Heist extends Phaser.Scene {
     if (this.isMpTutorial) this.offerCoach('mpTarget', { target: { ...SHOP_ROWS, height: 16 }, side: 'above' })
   }
 
-  shopSend(kind: Distraction, target: ShopTarget, freeze: number): void {
+  shopSend(kind: Distraction, target: ShopTarget): void {
     if (this.match) {
-      this.match.send({ type: 'distract', targetId: target.id, kind, freeze })
+      this.match.send({ type: 'distract', targetId: target.id, kind })
       return
     }
     this.s.coins -= priceFor(kind, target.leader)
@@ -713,7 +709,7 @@ export class Heist extends Phaser.Scene {
       guard.phase = 'watch'
       guard.phaseLeft = 2.4
       this.lesson = 'receive'
-      this.lessonIncoming = { kind: 'spider', from: 'Night Cat', freeze: this.freezeSerial + 1 }
+      this.lessonIncoming = { kind: 'spider', from: 'Night Cat', expiresAt: this.distractionNow + DISTRACTION_MS }
       this.practiceLog.push({ text: 'Night Cat sent a spider to You', at: this.roomLogNow })
       this.offerCoach('mpFair', { target: { x: W / 2 - 90, y: 25, width: 180, height: 16 }, side: 'below' })
     } else if (this.lesson === 'receive' && guard.phase === 'away') {
@@ -986,20 +982,10 @@ export class Heist extends Phaser.Scene {
       : this.climbing ? 'climb'
       : !body.blocked.down || body.velocity.y < 0 ? 'jump'
       : dir ? 'walk' : 'idle'
-    const lastFreeze = this.freeze
-    if (disguise && room?.g.phase === 'watch' && !s.over) {
-      const { watchT, watchStart } = room.g
-      if (this.freezeWatch?.guard !== room.def || watchT < this.freezeWatch.watchT ||
-          watchStart !== this.freezeWatch.start) this.freeze = ++this.freezeSerial
-      this.freezeWatch = { guard: room.def, watchT, start: watchStart }
-    } else {
-      this.freeze = undefined
-      this.freezeWatch = undefined
-    }
     this.match?.sendState({
       x: feet.x, y: feet.y, facing: this.direction < 0 ? -1 : 1, anim, frozen: !!disguise,
-      suspicion: Math.round(s.sus), loot: s.loot, caught: s.over === 'caught', coins: this.shopCoins, freeze: this.freeze
-    }, relayImmediately || lastFreeze !== this.freeze || s.over === 'escaped')
+      suspicion: Math.round(s.sus), loot: s.loot, caught: s.over === 'caught', coins: this.shopCoins
+    }, relayImmediately || s.over === 'escaped')
     this.thief.body.setFlipX(this.direction < 0).play(animKey(look ?? 'thief', anim), true)
     this.thief.painting.setVisible(s.loot && !look).setX(this.direction * (this.climbing ? -4 : 4)).setY(anim === 'jump' ? -9 : -10)
     this.thief.container.setPosition(x, y).setVisible(!specialDisguise).setAlpha(s.invisibility > 0 ? 0.42 : 1)
@@ -1109,11 +1095,11 @@ export class Hud extends Phaser.Scene {
     const heist = this.scene.get('Heist') as Heist
     const shopping = !!heist.match || heist.isMpTutorial
     this.shop = shopping ? distractionShop(this, smallText, () => heist.shopCoins, () => heist.shopTargets(),
-      (kind, target, freeze) => heist.shopSend(kind, target, freeze), () => heist.shopPicked(), () => heist.shopBlocked()) : undefined
+      (kind, target) => heist.shopSend(kind, target), () => heist.shopPicked(), () => heist.shopBlocked()) : undefined
     this.renderDistraction = shopping ? distractionView(this, W, H, smallText) : undefined
-    this.g = this.add.graphics()
-    this.eye = this.add.image(14, 14, artKey('icon', 'eye'))
-    this.add.image(W - 35, 14, artKey('icon', 'suspicion'))
+    this.g = this.add.graphics().setDepth(16)
+    this.eye = this.add.image(14, 14, artKey('icon', 'eye')).setDepth(16)
+    this.add.image(W - 35, 14, artKey('icon', 'suspicion')).setDepth(16)
     const gear = this.add.rectangle(W - 14, 14, 18, 18, C.night1)
       .setStrokeStyle(1, C.night5).setDepth(101).setInteractive({ useHandCursor: true })
     this.add.image(W - 14, 14, artKey('icon', 'gear')).setDepth(102)
@@ -1206,7 +1192,7 @@ export class Hud extends Phaser.Scene {
         row.setScale(Math.min(1, feed.width / row.width), 1)
       })
     }
-    const renderEffects = () => this.renderDistraction?.(heist.distraction, this.time.now, project(heist.distractionCrown),
+    const renderEffects = () => this.renderDistraction?.(heist.distraction, heist.distractionNow, project(heist.distractionCrown),
       { x: this.monitor.x + MONITOR_W / 2 + 2, y: this.monitor.y + MONITOR_H / 2 + 2 }, heist.facing)
     const renderCoach = () => {
       renderEffects()
@@ -1254,7 +1240,7 @@ export class Hud extends Phaser.Scene {
       this.add.text(36, 25, 'SPACE  try again from the lantern', {
         ...smallText, align: 'center', color: '#9ec0e8'
       }).setOrigin(0.5)
-    ]).setVisible(false)
+    ]).setDepth(31).setVisible(false)
   }
 
   update(_time: number, delta: number): void {
@@ -1263,7 +1249,6 @@ export class Hud extends Phaser.Scene {
     const match = heist.match
     const purchase = match?.purchase
     const purchaseAge = performance.now() - (purchase?.at ?? -Infinity)
-    const targets = this.shop ? heist.shopTargets() : []
     if (s.over || this.scene.isActive('Settings')) this.shop?.close()
     this.shop?.update()
     for (const row of this.board) {
@@ -1272,9 +1257,8 @@ export class Hud extends Phaser.Scene {
       const left = match?.left.has(row.id)
       const escaped = match?.standings.some(({ id, escapedAt }) => id === row.id && escapedAt !== undefined)
       const caught = match ? match.seconds - (match.caughtAt.get(row.id) ?? -Infinity) : Infinity
-      const frozen = targets.some(({ id, freeze }) => id === row.id && freeze)
       const sent = purchase?.targetId === row.id && purchaseAge < 2300
-      row.flash.setText(left ? 'Left' : escaped ? 'Out' : caught < 2.3 ? 'Caught' : frozen ? 'Frozen' : '')
+      row.flash.setText(left ? 'Left' : escaped ? 'Out' : caught < 2.3 ? 'Caught' : '')
         .setColor(caught < 2.3 && !left && !escaped ? '#ffc8ae' : hex(C.marble4))
       row.name.setColor(hex(sent ? C.gold3 : C.marble4))
         .setAlpha(left || sent && Math.floor(purchaseAge / 125) % 2 ? 0.5 : 1)

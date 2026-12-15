@@ -193,56 +193,46 @@ describe('room server', () => {
     await closed
   })
 
-  it('requires a current freeze and earned coins, and charges once per freeze', async () => {
-    await listen({ startDelayMs: 0 })
-    const { host, lobby } = await create()
-    const { guest, reply } = await join(lobby.code)
-    await host.next()
-    for (const client of [host, guest]) {
-      client.send({ type: 'ready', ready: true })
-      await Promise.all([host.next(), guest.next()])
-    }
-    host.send({ type: 'start' })
-    await Promise.all([host.next(), guest.next()])
-    const position = { x: 1, y: 1, facing: 1, anim: 'idle', frozen: false, suspicion: 0, loot: false, caught: false, coins: 15 }
-    const sendPigeon = (freeze = 1) => host.send({ type: 'distract', kind: 'pigeon', targetId: reply.playerId, freeze })
-    const report = (client, state) => client.send({ type: 'state', state: { ...position, ...state } })
-    report(host, {})
+  it('charges earned coins for any-time sends and releases a busy target after four seconds', async () => {
+    const { host, guest, guestId, level } = await startPair()
+    const sendPigeon = () => host.send({ type: 'distract', kind: 'pigeon', targetId: guestId })
+    report(host, level.entrances[0], { coins: 15 })
     expect((await guest.next()).state.coins).toBe(0)
-    report(guest, { frozen: true })
-    await host.next()
-    sendPigeon()
-    expect(await host.next()).toMatchObject({ type: 'distraction-rejected', message: 'That thief is not frozen.' })
-    report(guest, { frozen: true, freeze: 1 })
-    await host.next()
+    report(guest, level.entrances[1])
+    expect((await host.next()).state.frozen).toBe(false)
     sendPigeon()
     expect(await host.next()).toMatchObject({ type: 'distraction-rejected', message: 'Not enough coins.' })
 
-    const pickups = hall.layers.find(({ name }) => name === 'objects').objects.filter(({ type, properties }) =>
-      type === 'pickupSlot' && properties.some(({ value }) => value === 'coin'))
-    for (const [i, { x, y }] of pickups.slice(0, 6).entries()) {
-      report(host, { x, y })
+    const coins = level.pickups.filter(({ kind }) => kind === 'coin')
+    for (const [i, coin] of coins.slice(0, 6).entries()) {
+      report(host, coin)
       expect(await host.next()).toEqual({ type: 'coins', coins: i + 1 })
       expect((await guest.next()).state.coins).toBe(i + 1)
-      report(host, { x, y })
+      report(host, coin)
       expect((await guest.next()).state.coins).toBe(i + 1)
     }
 
+    host.send({ type: 'ping' })
+    const before = await host.next()
     sendPigeon()
     expect(await host.next()).toMatchObject({ type: 'distraction-sent', coins: 3 })
     expect((await guest.next()).state.coins).toBe(3)
-    expect(await guest.next()).toEqual({ type: 'distraction', from: 'Fox', freeze: 1, kind: 'pigeon' })
+    const incoming = await guest.next()
+    expect(incoming).toMatchObject({ type: 'distraction', from: 'Fox', targetId: guestId, kind: 'pigeon' })
+    expect(await host.next()).toEqual(incoming)
+    host.send({ type: 'ping' })
+    const after = await host.next()
+    expect(incoming.expiresAt).toBeGreaterThanOrEqual(before.now + 4000)
+    expect(incoming.expiresAt).toBeLessThanOrEqual(after.now + 4000)
     sendPigeon()
-    expect(await host.next()).toMatchObject({ type: 'distraction-rejected', message: 'Already distracted this freeze.' })
-    report(guest, {})
-    await host.next()
-    report(guest, { frozen: true, freeze: 2 })
-    await host.next()
-    sendPigeon(2)
+    expect(await host.next()).toMatchObject({ type: 'distraction-rejected', message: 'That thief is busy.' })
+
+    await delay(incoming.expiresAt - after.now + 20)
+    sendPigeon()
     expect(await host.next()).toMatchObject({ type: 'distraction-sent', coins: 0 })
     expect((await guest.next()).state.coins).toBe(0)
-    expect(await guest.next()).toMatchObject({ type: 'distraction', freeze: 2 })
-  })
+    expect(await guest.next()).toMatchObject({ type: 'distraction', expiresAt: expect.any(Number) })
+  }, 10_000)
 
   it('chooses the leader, charges the discounted price and relays validated room events', async () => {
     const { host, guest, hostId, guestId, level } = await startPair()
@@ -273,13 +263,14 @@ describe('room server', () => {
     expect(latestLeader(host)).toBe(guestId)
     await move(host, guest, level.painting)
     expect(latestLeader(guest)).toBe(hostId)
-    await move(guest, host, level.painting, { frozen: true, freeze: 1 })
+    await move(guest, host, level.painting, { frozen: true })
     expect(latestLeader(host)).toBe(guestId)
 
-    host.send({ type: 'distract', targetId: guestId, kind: 'spider', freeze: 1 })
+    host.send({ type: 'distract', targetId: guestId, kind: 'spider' })
     expect(await host.next()).toMatchObject({ type: 'distraction-sent', coins: 0 })
     expect((await guest.next()).state.coins).toBe(0)
     expect(await guest.next()).toMatchObject({ type: 'distraction', kind: 'spider' })
+    expect(await host.next()).toMatchObject({ type: 'distraction', targetId: guestId })
     await sync(host)
     expect(events(host).at(-1)).toEqual({ type: 'log', event: 'distract', actor: hostId, target: guestId, kind: 'spider' })
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { DISTRACTION_ICONS, DISTRACTION_SPRITES, SLIME_EDGE } from './distractions'
+import { DISTRACTION_ICONS, DISTRACTION_SPRITES } from './distractions'
 import { PAL } from './palette'
 import { spriteToRGBA } from './sprites'
 
@@ -30,8 +30,4 @@ describe('multiplayer distraction and coin art', () => {
       }
     })
   }
-
-  it('joins the slime strip at the same color on both edges', () => {
-    for (const row of SLIME_EDGE.frames.default) expect(row[0]).toBe(row.at(-1))
-  })
 })

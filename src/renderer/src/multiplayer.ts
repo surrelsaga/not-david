@@ -27,7 +27,7 @@ export class Match {
   readonly thieves = new Map<string, ThiefState>()
   readonly caughtAt = new Map<string, number>()
   readonly left = new Set<string>()
-  readonly stateReceivedAt = new Map<string, number>()
+  readonly distractedUntil = new Map<string, number>()
   coins = 0
   leaderId: string | null = null
   readonly roomLog: { text: string; at: number }[] = []
@@ -52,7 +52,8 @@ export class Match {
     return this.standings.every(({ escapedAt, left }) => escapedAt !== undefined || !!left)
   }
 
-  get seconds(): number { return Math.max(0, (performance.now() + this.clockOffset - this.start.startAt) / 1000) }
+  get now(): number { return performance.now() + this.clockOffset }
+  get seconds(): number { return Math.max(0, (this.now - this.start.startAt) / 1000) }
 
   send(message: ClientMessage): void {
     if (this.socket.readyState === WebSocket.OPEN) this.socket.send(JSON.stringify(message))
@@ -95,7 +96,6 @@ export class Match {
     switch (message.type) {
       case 'state':
         this.thieves.set(message.playerId, message.state)
-        this.stateReceivedAt.set(message.playerId, performance.now())
         break
       case 'face':
         if (!this.left.has(message.playerId) && this.room.players.some(({ id }) =>
@@ -127,7 +127,10 @@ export class Match {
         break
       }
       case 'coins': this.coins = message.coins; break
-      case 'distraction': this.incoming = message; break
+      case 'distraction':
+        this.distractedUntil.set(message.targetId, message.expiresAt)
+        if (message.targetId === this.room.playerId) this.incoming = message
+        break
       case 'escape-rejected': this.escapeRejected = message.message; break
       case 'distraction-rejected':
         this.purchase = { at: performance.now(), text: message.message }
@@ -143,7 +146,6 @@ export class Match {
         const time = (message.at - this.start.startAt) / 1000
         this.alarms.push(matchAlarmReadyAt(time, this.seconds))
         this.caughtAt.set(message.playerId, time)
-        this.stateReceivedAt.delete(message.playerId)
         break
       }
       case 'left':

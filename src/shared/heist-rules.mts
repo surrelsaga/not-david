@@ -59,6 +59,7 @@ export interface Input extends Pt { // player feet position
   talkStarted: boolean
   face: Face | null // strongest expression, if above threshold
   canEscape?: boolean
+  cameraRestarting?: boolean
   faceOk: boolean // validationCode === 0
 }
 
@@ -202,7 +203,7 @@ export function step(s: State, level: Level, inp: Input, dt: number, rnd = Math.
     const litTime = level.entrances ? Math.min(dt, g.watchT) : dt
     const afterGrace = level.entrances ? Math.min(dt, Math.max(0, g.watchT - TUNE.grace)) : dt
     if (!inp.faceOk) {
-      if (afterGrace > 0) bump(TUNE.lostFacePerSec * afterGrace, 'Your face left the camera.\nStay in frame.', 'lostFace')
+      if (!inp.cameraRestarting && afterGrace > 0) bump(TUNE.lostFacePerSec * afterGrace, 'Your face left the camera.\nStay in frame.', 'lostFace')
     } else {
       const mummy = ex.kind === 'mummy', armour = ex.kind === 'armour'
       const checksBlink = !mummy && !armour && checks.includes('blink')

@@ -1,4 +1,4 @@
-import { isDistraction, type Distraction } from './distractions.mts'
+import { isDistraction, type Distraction, type IncomingDistraction } from './distractions.mts'
 import { readFaceTile } from './face-tile.mts'
 
 export const ROOM_LETTERS = 'ABCDEFGHJKLMNPQRSTUVWXYZ'
@@ -9,7 +9,7 @@ export const MIN_MATCH_SECONDS = 20
 export const THIEF_ANIMS = ['idle', 'walk', 'jump', 'climb'] as const
 export type ThiefState = {
   x: number; y: number; facing: -1 | 1; anim: typeof THIEF_ANIMS[number]
-  frozen: boolean; freeze?: number; suspicion: number; loot: boolean; caught: boolean; coins: number
+  frozen: boolean; suspicion: number; loot: boolean; caught: boolean; coins: number
 }
 
 export type ClientMessage =
@@ -19,7 +19,7 @@ export type ClientMessage =
   | { type: 'leave' | 'start' | 'ping' | 'caught' | 'escaped' | 'back' }
   | { type: 'state'; state: ThiefState }
   | { type: 'face'; tile: string | null }
-  | { type: 'distract'; targetId: string; freeze: number; kind: Distraction }
+  | { type: 'distract'; targetId: string; kind: Distraction }
 
 export type Player = { id: string; name: string; host: boolean; ready: boolean }
 export type Lobby = { type: 'lobby'; code: string; playerId: string; players: Player[] }
@@ -39,7 +39,7 @@ export type ServerMessage = RoomLog | Leader | Lobby | Start | { type: 'pong'; n
   | { type: 'left'; playerId: string }
   | { type: 'ranking'; standings: Standing[] }
   | { type: 'coins'; coins: number }
-  | { type: 'distraction'; from: string; freeze: number; kind: Distraction }
+  | ({ type: 'distraction'; targetId: string } & IncomingDistraction)
   | { type: 'distraction-sent'; targetId: string; kind: Distraction; coins: number }
   | { type: 'distraction-rejected' | 'escape-rejected'; message: string }
 
@@ -81,9 +81,9 @@ export function parseClientMessage(raw: string): ClientMessage | undefined {
       if (fields === 1) return { type: value.type }
       return
     case 'distract':
-      if (fields === 4 && 'targetId' in value && typeof value.targetId === 'string' && value.targetId.length === 36 &&
-        'freeze' in value && isFreeze(value.freeze) && 'kind' in value && isDistraction(value.kind)) {
-        return { type: 'distract', targetId: value.targetId, freeze: value.freeze, kind: value.kind }
+      if (fields === 3 && 'targetId' in value && isPlayerId(value.targetId) &&
+        'kind' in value && isDistraction(value.kind)) {
+        return { type: 'distract', targetId: value.targetId, kind: value.kind }
       }
       return
     case 'state':
@@ -117,14 +117,12 @@ export function isLeader(value: unknown): value is Leader {
   return Object.keys(value).length === 2 && type === 'leader' && (playerId === null || isPlayerId(playerId))
 }
 
-const isFreeze = (n: unknown): n is number => typeof n === 'number' && Number.isSafeInteger(n) && n > 0
-
 function isThiefState(value: unknown): value is ThiefState {
-  if (!value || typeof value !== 'object' || Object.keys(value).length !== ('freeze' in value ? 10 : 9)) return false
+  if (!value || typeof value !== 'object' || Object.keys(value).length !== 9) return false
   const s = value as Record<string, unknown>
   const inRange = (n: unknown, max: number) => typeof n === 'number' && Number.isFinite(n) && n >= 0 && n <= max
   return inRange(s.x, 1024) && inRange(s.y, 640) && (s.facing === -1 || s.facing === 1) &&
     THIEF_ANIMS.some((anim) => anim === s.anim) && inRange(s.suspicion, 100) &&
-    typeof s.frozen === 'boolean' && (!('freeze' in s) || (s.frozen && !s.caught && isFreeze(s.freeze))) && typeof s.loot === 'boolean' && typeof s.caught === 'boolean' &&
+    typeof s.frozen === 'boolean' && typeof s.loot === 'boolean' && typeof s.caught === 'boolean' &&
     inRange(s.coins, 15) && Number.isInteger(s.coins)
 }

@@ -14,10 +14,11 @@ export const canAfford = (coins: number, kind: Distraction, targetIsLeader = fal
 export const coinInReach = (coin: { x: number; y: number }, feet: { x: number; y: number }): boolean =>
   Math.abs(coin.x - feet.x) <= 10 && Math.abs(coin.y - feet.y) <= 14
 
-export type IncomingDistraction = { kind: Distraction; from: string; freeze: number }
-export function distractionDuringFreeze(
-  incoming: IncomingDistraction | undefined, freeze: number | undefined, showFlies: boolean
-): IncomingDistraction | undefined {
-  if (incoming?.freeze === freeze && (showFlies || incoming?.kind !== 'fly')) return incoming
-}
+export const DISTRACTION_MS = 4000
+export type IncomingDistraction = { kind: Distraction; from: string; expiresAt: number }
 
+export function activeDistraction(
+  incoming: IncomingDistraction | undefined, now: number, showFlies: boolean
+): IncomingDistraction | undefined {
+  if (incoming && now < incoming.expiresAt && (showFlies || incoming.kind !== 'fly')) return incoming
+}
