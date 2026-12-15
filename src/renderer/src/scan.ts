@@ -110,7 +110,7 @@ export class Scan extends Phaser.Scene {
     this.nameEntry.value = ''
     this.nameEntry.placeholder = 'Got a thief name?'
     this.nameEntry.setAttribute('aria-label', 'Thief name')
-    this.nameEntry.style.cssText = `width: 120px; height: 18px; padding: 0; border: 0; background: transparent; color: ${hex(PAL.gold2)}; font: ${fontSize(3)} "${FONT}"; outline-color: ${hex(PAL.gold1)}`
+    this.nameEntry.style.cssText = `width: 120px; height: 18px; padding: 0; border: 0; background: transparent; color: ${hex(PAL.gold2)}; font: ${fontSize(3)} "${FONT}"`
     this.add.dom(164, 240, this.nameEntry)
     this.devilIcon = this.add.image(239, 240, artKey('icon', 'devil'))
     this.nameEntry.addEventListener('input', () => {

@@ -290,7 +290,7 @@ export class Multiplayer extends Phaser.Scene {
     input.className = 'thief-name'
     input.setAttribute('aria-label', label)
     input.style.cssText = 'width: 145px; height: 18px; padding: 0; border: 0; background: transparent;' +
-      'color: ' + hex(PAL.gold2) + '; font: ' + (48 / SCALE) + 'px "' + FONT + '"; outline-color: ' + hex(PAL.gold1)
+      'color: ' + hex(PAL.gold2) + '; font: ' + (48 / SCALE) + 'px "' + FONT + '"'
     this.add.dom(286, y, input)
     return input
   }
