@@ -1,4 +1,6 @@
 import Phaser from 'phaser'
+import { openMultiplayer, tutorialDone, type ScanDestination } from './tutorial-progress'
+import { endFaceSession } from './face/session'
 import { W, H, SCALE } from './scenes'
 import { FONT } from './art/font'
 import { drawMuseumPanel } from './art/panel'
@@ -21,7 +23,10 @@ export class Fitting extends Phaser.Scene {
 
   constructor() { super('Fitting') }
 
-  create(): void {
+  private next?: ScanDestination['next']
+
+  create(data?: ScanDestination): void {
+    this.next = data?.next
     this.cameras.main.setOrigin(0).setZoom(SCALE)
     this.elapsed = 0
     this.samples = 0
@@ -44,7 +49,18 @@ export class Fitting extends Phaser.Scene {
 
   private skip(): void {
     if (signals.head && !this.fitted) signals.setBaseline(signals.head)
-    this.scene.start('Heist')
+    this.continue()
+  }
+
+  private continue(): void {
+    if (this.next !== 'multiplayer') {
+      this.scene.start('Heist')
+    } else if (!tutorialDone(this)) {
+      this.scene.start('Heist', { map: 'tutorial', returnToMultiplayer: true })
+    } else {
+      endFaceSession(this.game)
+      openMultiplayer(this)
+    }
   }
 
   private showStatus(text: string): void {
@@ -84,6 +100,6 @@ export class Fitting extends Phaser.Scene {
     })
     this.fitted = true
     this.showStatus('Disguise fitted!')
-    this.time.delayedCall(650, () => this.scene.start('Heist'))
+    this.time.delayedCall(650, () => this.continue())
   }
 }

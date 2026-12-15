@@ -64,13 +64,18 @@ type Popup = { view: Phaser.GameObjects.Container; start: number; offset: number
 type Footsteps = { next: number; variant: number }
 const FAKE_COPY = "It's a fake!\nThe real one is somewhere else."
 const HEART_TARGET = { x: 8, y: 25, width: 30, height: 13 }
+const SETTINGS_TARGET = { x: W - 23, y: 5, width: 18, height: 18 }
+const PRACTICE_THIEF = 'Night Cat (practice)'
 const EFFECT_TARGET = { x: 46, y: 25, width: 29, height: 13 }
 const coachCopy = {
-  mpCoins: 'Coins: spend them on distractions.',
+  mpRace: 'Race the other thieves.\nFirst to bring the real painting to YOUR exit wins.',
+  mpCoins: 'The board lists every thief and their coins.\nSpend your coins on distractions.',
   mpShop: 'Press Q or click the board to open the shop.\nPick a distraction you can afford.',
   mpTarget: 'Pick your frozen friend to send it.',
   mpPose: 'Move to this statue and stand still.\nYour friend will send you a spider.',
   mpFair: "Distractions can't get you caught.\nOnly your face can.",
+  mpNoPause: 'In a match nothing pauses.\nEsc opens sound, flies, face sharing and leave.',
+  mpItems: 'Matches have coins and a rare heart.\nNo speed or invisibility.',
   intro: 'Welcome, thief!\nA quick tour before you start.',
   controls: usingCamera ? 'Your controls.\nThey fade after your first move.' : 'Your controls.\nThey stay here while you play.',
   eyes: 'Your eyes dry out in the light.\nFull bar = you blink.',
@@ -105,7 +110,7 @@ export class Heist extends Phaser.Scene {
     return distractionDuringFreeze(this.match?.incoming ?? this.lessonIncoming, this.freeze, fliesEnabled())
   }
 
-  private lesson: 'coins' | 'shop' | 'pose' | 'receive' | 'done' = 'coins'
+  private lesson: 'coins' | 'shop' | 'sending' | 'pose' | 'receive' | 'done' = 'coins'
   private lessonIncoming?: IncomingDistraction
   private freeze?: number
   private freezeSerial = 0
@@ -212,7 +217,7 @@ export class Heist extends Phaser.Scene {
       bot.container.setDepth(10)
       bot.body.play(animKey('statue', 'idle'))
       bot.beanie.setVisible(false)
-      this.add.text(stand.x, y - BODY_H - HEAD_H - 5, 'Night Cat', smallText).setOrigin(0.5, 1).setDepth(12)
+      this.add.text(stand.x, y - BODY_H - HEAD_H - 5, PRACTICE_THIEF, smallText).setOrigin(0.5, 1).setDepth(12)
     }
     this.peers.clear()
     this.reportedLeft.clear()
@@ -323,11 +328,16 @@ export class Heist extends Phaser.Scene {
     this.scene.launch('Hud')
     this.feet = { x: this.player.x, y: this.player.y + 12 }
     this.drawActors(0)
+    if (this.isMpTutorial) {
+      const { x, y } = level.exit
+      this.offerCoach('mpRace', { target: { x: x - 12, y: y - 80, width: 24, height: 80 },
+        side: 'above', world: true })
+    }
     this.offerCoach('intro')
     this.offerCoach('controls', { target: 'controls', side: 'above' }, '1/3')
     this.offerCoach('eyes', { target: { x: 8, y: 8, width: 71, height: 12 }, side: 'below' }, '2/3')
     this.offerCoach('suspicion', { target: { x: W - 119, y: 8, width: 90, height: 12 }, side: 'below' }, '3/3')
-    this.offerCoach('settings', { target: { x: W - 23, y: 5, width: 18, height: 18 }, side: 'below' })
+    this.offerCoach('settings', { target: SETTINGS_TARGET, side: 'below' })
     if (!this.match && import.meta.env.DEV && location.hash.includes('autoplay')) import('./dev/autoplay').then((m) => { this.bot = new m.Bot(level, this.isTutorial) })
   }
 
@@ -607,7 +617,7 @@ export class Heist extends Phaser.Scene {
 
   shopTargets(): ShopTarget[] {
     const match = this.match
-    if (!match) return [{ id: 'friend', name: 'Night Cat', freeze: this.lesson === 'shop' ? 1 : undefined }]
+    if (!match) return [{ id: 'friend', name: PRACTICE_THIEF, freeze: this.lesson === 'shop' ? 1 : undefined }]
     return match.room.players.filter(({ id }) => id !== match.room.playerId).map(({ id, name }) => ({
       id, name,
       freeze: !match.left.has(id) && !match.standings.some((row) => row.id === id && row.escapedAt !== undefined) &&
@@ -630,12 +640,21 @@ export class Heist extends Phaser.Scene {
       return
     }
     this.s.coins -= DISTRACTION_PRICES[kind]
-    this.showNotice(`Sent ${kind} to ${target.name}!`)
-    this.lesson = 'pose'
+    this.showNotice(`Sent ${kind} to Night Cat!`)
+    this.lesson = 'sending'
     this.s.guards[0].phase = 'away'
-    const stand = this.level.exhibits[0]
-    this.offerCoach('mpPose', { target: { x: stand.x - 14, y: stand.y - 50, width: 28, height: 50 },
-      side: 'above', world: true })
+    const practice = this.level.exhibits[1]
+    const y = practice.y - PLINTH.size.h - BODY_H - HEAD_H - 17
+    const icon = this.add.image(practice.x, y, artKey('distractionIcon', kind)).setDepth(13)
+    this.tweens.add({ targets: icon, y: y - 14, alpha: 0, delay: 350, duration: 750,
+      onComplete: () => {
+        icon.destroy()
+        this.lesson = 'pose'
+        const stand = this.level.exhibits[0]
+        this.offerCoach('mpPose', { target: { x: stand.x - 14, y: stand.y - 50, width: 28, height: 50 },
+          side: 'above', world: true })
+      }
+    })
   }
 
   private updateMpLesson(posing: boolean, events: Event[]): void {
@@ -656,7 +675,10 @@ export class Heist extends Phaser.Scene {
       this.offerCoach('mpFair', { target: { x: W / 2 - 90, y: 25, width: 180, height: 16 }, side: 'below' })
     } else if (this.lesson === 'receive' && guard.phase === 'away') {
       this.lesson = 'done'
-      this.time.delayedCall(650, () => this.finishMpTutorial())
+      this.offerCoach('mpNoPause', { target: SETTINGS_TARGET, side: 'below' })
+      this.offerCoach('mpItems')
+    } else if (this.lesson === 'done') {
+      this.finishMpTutorial()
     }
   }
 
@@ -815,7 +837,7 @@ export class Heist extends Phaser.Scene {
       if (kind === 'coin') icon.play(animKey('coin', 'spin'))
       return icon
     })
-    if (this.match) {
+    if (this.match || this.isMpTutorial) {
       this.add.text(level.exit.x, level.exit.y - 66, 'Your exit', smallText)
         .setOrigin(0.5, 1).setDepth(11)
     }
@@ -970,8 +992,18 @@ export class Heist extends Phaser.Scene {
     if (this.match) {
       const bubble = this.hint.visible ? this.hallHintBacking.getBounds() : undefined
       if (bubble) bubble.height += 5 // Include the pointer under the check icons.
+      const placed = this.nameTag.visible ? [this.nameTag.getBounds()] : []
       for (const { tag } of this.peers.values()) {
-        tag.setVisible(!bubble || !Phaser.Geom.Intersects.RectangleToRectangle(tag.getBounds(), bubble))
+        const bounds = tag.getBounds()
+        for (const above of placed.sort((a, b) => b.top - a.top)) {
+          if (Phaser.Geom.Intersects.RectangleToRectangle(bounds, above)) {
+            bounds.y = above.top - Math.max(8, bounds.height + 1)
+          }
+        }
+        // Check again after lifting the tag into its final row.
+        const visible = !bubble || !Phaser.Geom.Intersects.RectangleToRectangle(bounds, bubble)
+        tag.setY(bounds.bottom).setVisible(visible)
+        if (visible) placed.push(bounds)
       }
     }
     if (this.isTutorial && !s.over) {
@@ -1061,7 +1093,7 @@ export class Hud extends Phaser.Scene {
         ...smallText, align: 'center', color: '#9ec0e8', backgroundColor: '#0e0b1a'
       }).setOrigin(0.5, 1).setPadding(4, 2)
     const players = heist.match?.room.players ?? (heist.isMpTutorial ? [
-      { id: 'you', name: this.registry.get('thief') ?? 'You' }, { id: 'friend', name: 'Night Cat' }
+      { id: 'you', name: this.registry.get('thief') ?? 'You' }, { id: 'friend', name: PRACTICE_THIEF }
     ] : [])
     this.board = players.map(({ id, name }, index) => {
       const x = SHOP_BOARD.x, y = 29 + index * 14

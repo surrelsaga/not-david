@@ -54,12 +54,13 @@ test('match guards agree through catches, respawns and local double takes', () =
   expect(b.catches).toBe(0)
 })
 
-test('a match heart and lantern respawn each protect the thief for two seconds', () => {
+test('a match heart and lantern respawn each protect the thief for at least two seconds', () => {
   const match = levelFromTiled(map, 1234, 0)
   const state = newState(match)
   const input = { ...idle, ...match.spawn, moving: true }
   const guard = guardOver(state, match, input)!.g
   guard.phase = 'watch'
+  guard.phaseLeft = 0.5
 
   state.hearts = 1
   expect(step(state, match, input, 0.1)).toContain('heartUsed')
@@ -79,6 +80,39 @@ test('a match heart and lantern respawn each protect the thief for two seconds',
   expect(state.catches).toBe(2)
   step(state, match, input, 0.2)
   expect(state.catches).toBe(3)
+})
+
+test('a match heart and lantern respawn protect the thief until the current long watch ends', () => {
+  const match = levelFromTiled(map, 1234, 0)
+  const input = { ...idle, ...match.spawn, moving: true }
+  const start = 0
+  const alarms = [start]
+  for (const hearts of [0, 1]) {
+    const state = newState(match)
+    const guardIndex = match.guards.indexOf(guardOver(state, match, input)!.def)
+    let now = start
+    while (matchGuard(match.seed!, guardIndex, now, alarms, match.guards[guardIndex].warning).phase !== 'watch') now += 0.1
+    syncMatchGuards(state, match, now, alarms)
+    const remaining = state.guards[guardIndex].phaseLeft
+    expect(remaining).toBeGreaterThan(2.1)
+
+    state.hearts = hearts
+    step(state, match, input, 0)
+    if (!hearts) respawn(state, match)
+    expect(state.invisibility).toBeCloseTo(remaining)
+
+    syncMatchGuards(state, match, now + 2.1, alarms)
+    expect(state.guards[guardIndex].phase).toBe('watch')
+    step(state, match, input, 2.1)
+    expect(state.catches).toBe(1)
+
+    const end = now + remaining + 0.01
+    syncMatchGuards(state, match, end, alarms)
+    expect(state.guards[guardIndex].phase).toBe('away')
+    step(state, match, input, end - now - 2.1)
+    expect(state.invisibility).toBe(0)
+    expect(state.catches).toBe(1)
+  }
 })
 
 test('server alarm timestamps extend the next watch for every guard equally', () => {

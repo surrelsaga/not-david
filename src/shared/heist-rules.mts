@@ -195,7 +195,7 @@ export function step(s: State, level: Level, inp: Input, dt: number, rnd = Math.
       const why = ex ? MOVED_IN_LIGHT
         : checks.length === 0 ? 'You were seen.\nHide in the dark.'
         : 'You were seen.\nHide in the dark, or become a statue.'
-      caught(s, level, why, ev, rnd)
+      caught(s, level, inp, why, ev, rnd)
       return ev
     }
     // Match fairness: the shared clock can't pause, so a lost face while lit only skips the face checks.
@@ -229,7 +229,7 @@ export function step(s: State, level: Level, inp: Input, dt: number, rnd = Math.
       ev.push('doubleTake')
     }
     if (s.sus >= 100) {
-      caught(s, level, s.reason, ev, rnd)
+      caught(s, level, inp, s.reason, ev, rnd)
       return ev
     }
   } else {
@@ -265,7 +265,13 @@ function resetGuards(s: State, level: Level, rnd: () => number): void {
   Object.assign(s, { sus: 0, dry: 0, over: null, reason: '', paused: false })
 }
 
-function caught(s: State, level: Level, why: string, ev: Event[], rnd: () => number): void {
+function matchRecovery(s: State, level: Level, at: Pt): number {
+  if (!level.entrances) return 0
+  const guard = guardOver(s, level, at)?.g
+  return Math.max(MATCH_RECOVERY_SECONDS, guard?.phase === 'watch' ? guard.phaseLeft : 0)
+}
+
+function caught(s: State, level: Level, at: Pt, why: string, ev: Event[], rnd: () => number): void {
   s.catches++
   s.peak = Math.max(s.peak, s.sus)
   s.reason = why
@@ -273,7 +279,7 @@ function caught(s: State, level: Level, why: string, ev: Event[], rnd: () => num
     s.hearts--
     resetGuards(s, level, rnd)
     s.reason = why
-    if (level.entrances) s.invisibility = MATCH_RECOVERY_SECONDS
+    if (level.entrances) s.invisibility = matchRecovery(s, level, at)
     ev.push('heartUsed')
   } else {
     s.over = 'caught'
@@ -285,7 +291,7 @@ export function respawn(s: State, level: Level, rnd = Math.random, tutorial = fa
   resetGuards(s, level, rnd)
   s.loot = s.checkpoint.loot
   s.speed = 0
-  s.invisibility = level.entrances ? MATCH_RECOVERY_SECONDS : 0
+  s.invisibility = matchRecovery(s, level, s.checkpoint)
   if (tutorial) {
     // Refill the current lesson's supplies so an expired boost can be practised again.
     for (const pickup of level.pickups ?? []) {

@@ -1,5 +1,7 @@
 import type Phaser from 'phaser'
 
+export type ScanDestination = { next?: 'multiplayer' }
+
 const mainKey = 'tutorial-done'
 const multiplayerKey = 'multiplayer-tutorial-done'
 

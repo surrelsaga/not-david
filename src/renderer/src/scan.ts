@@ -1,4 +1,5 @@
 import Phaser from 'phaser'
+import type { ScanDestination } from './tutorial-progress'
 import { artKey, preloadActors } from './art/actors'
 import { FONT } from './art/font'
 import { drawMuseumPanel } from './art/panel'
@@ -61,7 +62,10 @@ export class Scan extends Phaser.Scene {
     if (!this.cache.audio.exists(SFX_UI)) this.load.audio(SFX_UI, uiSfxUrl)
   }
 
-  create(): void {
+  private next?: ScanDestination['next']
+
+  create(data?: ScanDestination): void {
+    this.next = data?.next
     this.cameras.main.setOrigin(0).setZoom(SCALE)
     if (import.meta.env.DEV && location.hash.includes('autoplay')) {
       this.continue('Bot')
@@ -369,6 +373,6 @@ export class Scan extends Phaser.Scene {
   private continue(name: string): void {
     this.nameEntry?.blur()
     this.registry.set('thief', name)
-    this.scene.start('Fitting')
+    this.scene.start('Fitting', { next: this.next })
   }
 }
