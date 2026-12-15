@@ -11,18 +11,31 @@ files:
   - "!out/**/*.txt"
   # The renderer already bundles Phaser and its dependencies.
   - "!node_modules/{phaser,eventemitter3}/**"
-  - "!node_modules/@smartspectra/node-sdk-{linux-*,win32-*}/**"
+  - "!node_modules/@smartspectra/node-sdk-linux-*/**"
 asarUnpack:
   - node_modules/@smartspectra/node-sdk/**
   - node_modules/@smartspectra/node-sdk-darwin-arm64/**
+  - node_modules/@smartspectra/node-sdk-win32-x64/**
   - node_modules/koffi/build/**
 mac:
   target:
     - target: dmg
       arch: [arm64]
   category: public.app-category.games
+  files:
+    - "!node_modules/@smartspectra/node-sdk-win32-*/**"
   icon: build/icon.icns
   identity: null
   hardenedRuntime: false
   extendInfo:
     NSCameraUsageDescription: "Not David uses your camera to read your face while you play. Nothing is saved or sent."
+win:
+  target:
+    - target: nsis
+      arch: [x64]
+  icon: build/icon.ico
+  files:
+    - "!node_modules/@smartspectra/node-sdk-darwin-*/**"
+nsis:
+  oneClick: false
+  allowToChangeInstallationDirectory: true
