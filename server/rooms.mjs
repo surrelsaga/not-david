@@ -3,7 +3,7 @@ import { createServer } from 'node:http'
 import { WebSocket, WebSocketServer } from 'ws'
 import { MAX_MESSAGE_BYTES, MAX_PLAYERS, MIN_MATCH_SECONDS, ROOM_LETTERS, parseClientMessage } from '../src/shared/protocol.mts'
 
-import { canAfford, coinInReach, DISTRACTION_PRICES } from '../src/shared/distractions.mts'
+import { canAfford, coinInReach, priceFor } from '../src/shared/distractions.mts'
 import { checkpointInReach, exitInReach, levelFromTiled, paintingInReach } from '../src/shared/heist-rules.mts'
 import hall from '../src/renderer/src/maps/grand-hall.json' with { type: 'json' }
 
@@ -57,6 +57,27 @@ export function createRoomServer({
   const broadcast = (room, message, except) => {
     for (const member of room.members) if (member !== except) send(member.socket, message)
   }
+  const log = (room, event, actor, details = {}) => {
+    const now = performance.now()
+    const recent = room.match.recentLogs
+    for (const [key, at] of recent) if (now - at >= 1000) recent.delete(key)
+    const key = [event, actor, details.target, details.kind].join(':')
+    if (recent.has(key)) return
+    recent.set(key, now)
+    broadcast(room, { type: 'log', event, actor, ...details })
+  }
+  const updateLeader = (room) => {
+    const active = room.members.filter(({ id }) =>
+      room.match.standings.some((row) => row.id === id && row.escapedAt === undefined))
+    const carrying = active.filter(({ hasLoot }) => hasLoot)
+    const candidates = carrying.length ? carrying : active.filter(({ bank }) => bank > 0)
+    const mostCoins = Math.max(...candidates.map(({ bank }) => bank))
+    const leaders = candidates.filter(({ bank }) => bank === mostCoins)
+    const playerId = leaders.length === 1 ? leaders[0].id : null
+    if (playerId === room.match.leaderId) return
+    room.match.leaderId = playerId
+    broadcast(room, { type: 'leader', playerId })
+  }
   const rank = (room) => {
     const standings = [...room.match.standings].sort((a, b) =>
       (a.escapedAt ?? Infinity) - (b.escapedAt ?? Infinity) || Number(!!a.left) - Number(!!b.left))
@@ -82,6 +103,8 @@ export function createRoomServer({
         standing.left = true
         broadcast(room, { type: 'left', playerId: player.id })
         rank(room)
+        if (standing.escapedAt === undefined && serverTime() >= room.match.startAt) log(room, 'left', player.id)
+        updateLeader(room)
       } else broadcastLobby(room)
       room = undefined
       if (socket.readyState === WebSocket.OPEN) unattached.set(socket, performance.now())
@@ -152,7 +175,8 @@ export function createRoomServer({
           const level = levelFromTiled(hall, start.seed, 0)
           room.match = {
             startAt: start.startAt, alarmCount: 0, standings: room.members.map(({ id }) => ({ id })),
-            painting: level.painting, checkpoints: level.checkpoints,
+            painting: level.painting, fakes: level.fakes, checkpoints: level.checkpoints,
+            leaderId: null, recentLogs: new Map(),
             coins: level.pickups.filter(({ kind }) => kind === 'coin'),
             heart: level.pickups.find(({ kind }) => kind === 'heart')
           }
@@ -162,6 +186,8 @@ export function createRoomServer({
             member.hasHeart = member.usedHeart = false
             member.bank = 0
             member.collected = new Set()
+            member.openedFakes = new Set()
+            member.foundPainting = member.reportedCaught = false
             member.state = undefined
             member.lastDistractedFreeze = 0
             member.lastCaughtAt = -Infinity
@@ -180,13 +206,16 @@ export function createRoomServer({
           if (!target || target === player || escaped(targetId) || target.state?.freeze !== freeze ||
               now - target.stateAt > STATE_FRESH_MS) return reject('That thief is not frozen.')
           if (target.lastDistractedFreeze >= freeze) return reject('Already distracted this freeze.')
-          if (!canAfford(player.bank, kind)) return reject('Not enough coins.')
+          const targetIsLeader = targetId === room.match.leaderId
+          if (!canAfford(player.bank, kind, targetIsLeader)) return reject('Not enough coins.')
           target.lastDistractedFreeze = freeze
-          player.bank -= DISTRACTION_PRICES[kind]
+          player.bank -= priceFor(kind, targetIsLeader)
           player.state = player.state && { ...player.state, coins: player.bank }
           if (player.state) broadcast(room, { type: 'state', playerId: player.id, state: player.state }, player)
           send(socket, { type: 'distraction-sent', targetId, kind, coins: player.bank })
           send(target.socket, { type: 'distraction', from: player.name, freeze, kind })
+          log(room, 'distract', player.id, { target: targetId, kind })
+          updateLeader(room)
           return
         }
         case 'face': {
@@ -214,10 +243,19 @@ export function createRoomServer({
             broadcastLobby(room)
           } else if (standing.escapedAt === undefined && message.type === 'state') {
             const state = message.state
-            const { painting, checkpoints, coins, heart } = room.match
+            const { painting, fakes, checkpoints, coins, heart } = room.match
             const before = player.bank
             if (!state.caught) {
-              if (painting && paintingInReach(painting, state)) player.hasLoot = true
+              if (painting && paintingInReach(painting, state)) {
+                player.hasLoot = true
+                if (!player.foundPainting) log(room, 'painting', player.id)
+                player.foundPainting = true
+              }
+              for (const fake of fakes) {
+                if (player.openedFakes.has(fake) || !paintingInReach(fake, state)) continue
+                player.openedFakes.add(fake)
+                log(room, 'fake', player.id)
+              }
               if (heart && !player.usedHeart && coinInReach(heart, state)) {
                 player.hasHeart = player.usedHeart = true
               }
@@ -231,15 +269,21 @@ export function createRoomServer({
             if ((!state.caught || !player.state?.caught) && checkpoints.some((point) => checkpointInReach(point, state))) {
               player.checkpointLoot = player.hasLoot
             }
-            if (state.caught) player.hasLoot = player.checkpointLoot
+            if (state.caught) {
+              player.hasLoot = player.checkpointLoot
+              if (!player.reportedCaught) log(room, 'caught', player.id)
+            }
+            player.reportedCaught = state.caught
             if (player.bank !== before) send(socket, { type: 'coins', coins: player.bank })
             player.state = { ...state, loot: player.hasLoot, coins: player.bank }
             player.stateAt = now
             broadcast(room, { type: 'state', playerId: player.id, state: player.state }, player)
+            updateLeader(room)
           } else if (standing.escapedAt === undefined && message.type === 'caught') {
             const savedByHeart = player.hasHeart && !player.state?.caught
             player.hasHeart = false
-            if (!savedByHeart) player.hasLoot = player.checkpointLoot
+            if (savedByHeart) log(room, 'heart', player.id)
+            else player.hasLoot = player.checkpointLoot
             if (player.state) {
               player.state = { ...player.state, loot: player.hasLoot, freeze: undefined, caught: !savedByHeart }
             }
@@ -248,6 +292,7 @@ export function createRoomServer({
               room.match.alarmCount++
               broadcast(room, { type: 'caught', playerId: player.id, at })
             }
+            updateLeader(room)
           } else if (standing.escapedAt === undefined && message.type === 'escaped') {
             if (!player.hasLoot || !player.state || player.state.caught ||
                 !exitInReach(player.exit, player.state) || at - room.match.startAt < minimumEscapeMs) {
@@ -258,6 +303,8 @@ export function createRoomServer({
             room.match.standings.splice(room.match.standings.indexOf(standing), 1)
             room.match.standings.push(standing)
             rank(room)
+            log(room, 'escaped', player.id)
+            updateLeader(room)
           }
           return
         }

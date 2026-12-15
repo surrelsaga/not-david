@@ -25,7 +25,14 @@ export type Player = { id: string; name: string; host: boolean; ready: boolean }
 export type Lobby = { type: 'lobby'; code: string; playerId: string; players: Player[] }
 export type Start = { type: 'start'; seed: number; startAt: number }
 export type Standing = { id: string; escapedAt?: number; left?: boolean }
-export type ServerMessage = Lobby | Start | { type: 'pong'; now: number } | { type: 'error'; message: string }
+const ROOM_ACTIONS = ['painting', 'fake', 'caught', 'heart', 'escaped', 'left'] as const
+export type RoomLog = { type: 'log'; actor: string } & (
+  | { event: 'distract'; target: string; kind: Distraction }
+  | { event: typeof ROOM_ACTIONS[number] }
+)
+export type Leader = { type: 'leader'; playerId: string | null }
+
+export type ServerMessage = RoomLog | Leader | Lobby | Start | { type: 'pong'; now: number } | { type: 'error'; message: string }
   | { type: 'state'; playerId: string; state: ThiefState }
   | { type: 'face'; playerId: string; tile: string | null }
   | { type: 'caught'; playerId: string; at: number }
@@ -90,6 +97,24 @@ export function parseClientMessage(raw: string): ClientMessage | undefined {
         return { type: 'face', tile: value.tile }
       }
   }
+}
+
+const isPlayerId = (id: unknown): id is string =>
+  typeof id === 'string' && /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(id)
+
+export function isRoomLog(value: unknown): value is RoomLog {
+  if (!value || typeof value !== 'object') return false
+  const { type, actor, event, target, kind } = value as Record<string, unknown>
+  const fields = Object.keys(value).length
+  if (type !== 'log' || !isPlayerId(actor)) return false
+  if (event === 'distract') return fields === 5 && isPlayerId(target) && target !== actor && isDistraction(kind)
+  return fields === 3 && ROOM_ACTIONS.some((action) => action === event)
+}
+
+export function isLeader(value: unknown): value is Leader {
+  if (!value || typeof value !== 'object') return false
+  const { type, playerId } = value as Record<string, unknown>
+  return Object.keys(value).length === 2 && type === 'leader' && (playerId === null || isPlayerId(playerId))
 }
 
 const isFreeze = (n: unknown): n is number => typeof n === 'number' && Number.isSafeInteger(n) && n > 0

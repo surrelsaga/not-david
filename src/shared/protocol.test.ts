@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { isThiefName, parseClientMessage } from './protocol.mjs'
+import { isLeader, isRoomLog, isThiefName, parseClientMessage } from './protocol.mjs'
 import { FACE_TILE_BYTES, FACE_W, FACE_H, drawFaceTile, encodeFaceTile, readFaceTile } from './face-tile.mts'
 
 const state = { x: 455.25, y: 608, facing: -1, anim: 'climb', frozen: false, suspicion: 99, loot: true, caught: false, coins: 15 }
@@ -61,5 +61,29 @@ describe('client messages', () => {
     expect(parseClientMessage(raw.replace('455.25', '1e999'))).toBeUndefined()
     expect(parseClientMessage('{"type":"caught","at":123}')).toBeUndefined()
     expect(parseClientMessage('{"type":"escaped","at":123}')).toBeUndefined()
+  })
+})
+
+describe('room updates', () => {
+  const actor = '1e19cb89-6e04-4049-8090-737b0d3e0fda'
+  const target = 'a39f26a7-f6bb-4fe5-9d5f-98faad42ac01'
+
+  it('only accepts structured room logs from the server', () => {
+    const send = { type: 'log', event: 'distract', actor, target, kind: 'pigeon' }
+    expect(isRoomLog(send)).toBe(true)
+    expect(isRoomLog({ type: 'log', event: 'caught', actor })).toBe(true)
+    expect(isRoomLog({ ...send, target: actor })).toBe(false)
+    expect(isRoomLog({ ...send, actor: 'Fox' })).toBe(false)
+    expect(isRoomLog({ ...send, kind: 'cat' })).toBe(false)
+    expect(isRoomLog({ ...send, text: 'forged' })).toBe(false)
+    expect(isRoomLog({ type: 'log', event: 'unknown', actor })).toBe(false)
+    expect(parseClientMessage(JSON.stringify(send))).toBeUndefined()
+  })
+
+  it('validates leader updates and a cleared leader', () => {
+    expect(isLeader({ type: 'leader', playerId: actor })).toBe(true)
+    expect(isLeader({ type: 'leader', playerId: null })).toBe(true)
+    expect(isLeader({ type: 'leader', playerId: 'Fox' })).toBe(false)
+    expect(isLeader({ type: 'leader' })).toBe(false)
   })
 })

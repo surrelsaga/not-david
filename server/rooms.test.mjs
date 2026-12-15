@@ -35,15 +35,20 @@ describe('room server', () => {
     clients.push(socket)
     const queue = []
     const waiters = []
+    const updates = []
     socket.on('message', (raw) => {
       const message = JSON.parse(raw.toString())
+      if (message.type === 'log' || message.type === 'leader') {
+        updates.push(message)
+        return
+      }
       const waiter = waiters.shift()
       if (waiter) waiter(message)
       else queue.push(message)
     })
     await once(socket, 'open')
     return {
-      socket,
+      socket, updates,
       send: (message) => socket.send(JSON.stringify(message)),
       next: () => queue.length ? Promise.resolve(queue.shift()) : new Promise((resolve) => waiters.push(resolve))
     }
@@ -69,7 +74,7 @@ describe('room server', () => {
   async function startPair(options) {
     await listen({ startDelayMs: 0, minimumEscapeMs: 0, ...options })
     const { host, lobby } = await create()
-    const { guest } = await join(lobby.code)
+    const { guest, reply } = await join(lobby.code)
     await host.next()
     for (const client of [host, guest]) {
       client.send({ type: 'ready', ready: true })
@@ -77,7 +82,7 @@ describe('room server', () => {
     }
     host.send({ type: 'start' })
     const [start] = await Promise.all([host.next(), guest.next()])
-    return { host, guest, level: levelFromTiled(hall, start.seed, 0) }
+    return { host, guest, hostId: lobby.playerId, guestId: reply.playerId, level: levelFromTiled(hall, start.seed, 0) }
   }
 
   it('creates, joins, hands off the host and deletes an empty room', async () => {
@@ -237,6 +242,70 @@ describe('room server', () => {
     expect(await host.next()).toMatchObject({ type: 'distraction-sent', coins: 0 })
     expect((await guest.next()).state.coins).toBe(0)
     expect(await guest.next()).toMatchObject({ type: 'distraction', freeze: 2 })
+  })
+
+  it('chooses the leader, charges the discounted price and relays validated room events', async () => {
+    const { host, guest, hostId, guestId, level } = await startPair()
+    const coins = level.pickups.filter(({ kind }) => kind === 'coin')
+    const sync = async (client) => {
+      client.send({ type: 'ping' })
+      expect((await client.next()).type).toBe('pong')
+    }
+    const latestLeader = (client) => client.updates.filter(({ type }) => type === 'leader').at(-1)?.playerId
+    const events = (client) => client.updates.filter(({ type }) => type === 'log')
+    const move = async (client, other, point, fields) => {
+      report(client, point, fields)
+      expect((await other.next()).type).toBe('state')
+      await sync(other)
+    }
+    const pickCoin = async (client, other, point) => {
+      report(client, point)
+      expect((await client.next()).type).toBe('coins')
+      expect((await other.next()).type).toBe('state')
+      await sync(other)
+    }
+    expect(host.updates).toEqual([])
+    for (const coin of coins.slice(0, 4)) await pickCoin(host, guest, coin)
+    expect(latestLeader(guest)).toBe(hostId)
+    for (const coin of coins.slice(0, 4)) await pickCoin(guest, host, coin)
+    expect(latestLeader(host)).toBeNull()
+    await pickCoin(guest, host, coins[4])
+    expect(latestLeader(host)).toBe(guestId)
+    await move(host, guest, level.painting)
+    expect(latestLeader(guest)).toBe(hostId)
+    await move(guest, host, level.painting, { frozen: true, freeze: 1 })
+    expect(latestLeader(host)).toBe(guestId)
+
+    host.send({ type: 'distract', targetId: guestId, kind: 'spider', freeze: 1 })
+    expect(await host.next()).toMatchObject({ type: 'distraction-sent', coins: 0 })
+    expect((await guest.next()).state.coins).toBe(0)
+    expect(await guest.next()).toMatchObject({ type: 'distraction', kind: 'spider' })
+    await sync(host)
+    expect(events(host).at(-1)).toEqual({ type: 'log', event: 'distract', actor: hostId, target: guestId, kind: 'spider' })
+
+    await move(guest, host, level.painting, { caught: true })
+    expect(latestLeader(host)).toBe(hostId)
+    await move(guest, host, level.painting, { caught: true })
+    await move(guest, host, level.fakes[0])
+    await move(guest, host, level.fakes[0], { caught: true })
+    expect(events(host).filter(({ actor, event }) => actor === guestId && event === 'caught')).toHaveLength(1)
+    expect(events(host)).toContainEqual({ type: 'log', event: 'fake', actor: guestId })
+    await move(host, guest, level.painting)
+    expect(events(guest).filter(({ actor, event }) => actor === hostId && event === 'painting')).toHaveLength(1)
+
+    await move(host, guest, level.exit)
+    host.send({ type: 'escaped' })
+    expect((await guest.next()).type).toBe('ranking')
+    expect((await host.next()).type).toBe('ranking')
+    await sync(guest)
+    expect(latestLeader(guest)).toBe(guestId)
+    expect(events(guest).at(-1)).toEqual({ type: 'log', event: 'escaped', actor: hostId })
+    guest.send({ type: 'leave' })
+    expect((await host.next()).type).toBe('left')
+    expect((await host.next()).type).toBe('ranking')
+    await sync(host)
+    expect(latestLeader(host)).toBeNull()
+    expect(events(host).at(-1)).toEqual({ type: 'log', event: 'left', actor: guestId })
   })
 
   it('rejects early escapes even with the painting, and limits alarms per player and per match', async () => {

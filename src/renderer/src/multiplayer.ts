@@ -11,7 +11,7 @@ import { startSignals } from './signals'
 import { randomThiefName } from './thief-name'
 import { uiText } from './title'
 import {
-  isRoomCode, isThiefName, MAX_NAME_LENGTH, MAX_PLAYERS, ROOM_LETTERS,
+  isLeader, isRoomCode, isRoomLog, isThiefName, MAX_NAME_LENGTH, MAX_PLAYERS, ROOM_LETTERS,
   type ClientMessage, type Lobby, type ServerMessage, type Standing, type Start, type ThiefState
 } from '../../shared/protocol.mjs'
 
@@ -29,6 +29,8 @@ export class Match {
   readonly left = new Set<string>()
   readonly stateReceivedAt = new Map<string, number>()
   coins = 0
+  leaderId: string | null = null
+  readonly roomLog: { text: string; at: number }[] = []
   incoming?: Extract<ServerMessage, { type: 'distraction' }>
   purchase?: { text: string; at: number; targetId?: string }
   standings: Standing[]
@@ -85,6 +87,10 @@ export class Match {
     this.socket.close()
   }
 
+  private logName(id: string): string | undefined {
+    return id === this.room.playerId ? 'You' : this.room.players.find((player) => player.id === id)?.name
+  }
+
   private receive(message: ServerMessage): void {
     switch (message.type) {
       case 'state':
@@ -95,6 +101,31 @@ export class Match {
         if (!this.left.has(message.playerId) && this.room.players.some(({ id }) =>
           id === message.playerId && id !== this.room.playerId)) this.onFace?.(message.playerId, message.tile)
         break
+      case 'leader':
+        if (isLeader(message) && (message.playerId === null || this.logName(message.playerId))) {
+          this.leaderId = message.playerId
+        }
+        break
+      case 'log': {
+        if (!isRoomLog(message)) break
+        const actor = this.logName(message.actor)
+        if (!actor) break
+        let text: string
+        if (message.event === 'distract') {
+          const target = this.logName(message.target)
+          if (!target) break
+          text = `${actor} sent a ${message.kind} to ${target}`
+        } else {
+          const action = {
+            painting: 'grabbed the real painting', fake: 'found a fake', caught: actor === 'You' ? 'were caught' : 'was caught',
+            heart: 'used a heart', escaped: 'escaped!', left: 'left the heist'
+          }[message.event]
+          text = `${actor} ${action}`
+        }
+        this.roomLog.push({ text, at: performance.now() })
+        if (this.roomLog.length > 3) this.roomLog.shift()
+        break
+      }
       case 'coins': this.coins = message.coins; break
       case 'distraction': this.incoming = message; break
       case 'escape-rejected': this.escapeRejected = message.message; break
