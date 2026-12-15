@@ -22,15 +22,24 @@ export class Match {
   readonly thieves = new Map<string, ThiefState>()
   readonly caughtAt = new Map<string, number>()
   readonly left = new Set<string>()
+  readonly stateReceivedAt = new Map<string, number>()
+  coins = 0
+  incoming?: Extract<ServerMessage, { type: 'distraction' }>
+  purchase?: { text: string; at: number; targetId?: string }
   standings: Standing[]
   lobby?: Lobby
-  lost = false
+  escapeRejected?: string
+  get lost(): boolean { return this.socket.readyState !== WebSocket.OPEN }
   private nextStateAt = 0
 
-  constructor(readonly socket: WebSocket, readonly room: Lobby, readonly start: Start, private clockOffset: number) {
+  constructor(readonly socket: WebSocket, readonly room: Lobby, readonly start: Start, readonly clockOffset: number) {
     this.standings = room.players.map(({ id }) => ({ id }))
     socket.onmessage = ({ data }) => this.receive(JSON.parse(data) as ServerMessage)
-    socket.onclose = () => { this.lost = true }
+    socket.onclose = null
+  }
+
+  get canReturnToLobby(): boolean {
+    return this.standings.every(({ escapedAt, left }) => escapedAt !== undefined || !!left)
   }
 
   get seconds(): number { return Math.max(0, (performance.now() + this.clockOffset - this.start.startAt) / 1000) }
@@ -39,11 +48,11 @@ export class Match {
     if (this.socket.readyState === WebSocket.OPEN) this.socket.send(JSON.stringify(message))
   }
 
-  sendState(state: ThiefState): void {
+  sendState(state: ThiefState, immediate = false): void {
     const now = performance.now()
-    if (now < this.nextStateAt) return
+    if (!immediate && now < this.nextStateAt) return
     this.nextStateAt = now + 100
-    if (this.socket.bufferedAmount === 0) this.send({ type: 'state', state })
+    if (immediate || this.socket.bufferedAmount === 0) this.send({ type: 'state', state })
   }
 
   leave(): void {
@@ -53,11 +62,28 @@ export class Match {
 
   private receive(message: ServerMessage): void {
     switch (message.type) {
-      case 'state': this.thieves.set(message.playerId, message.state); break
+      case 'state':
+        this.thieves.set(message.playerId, message.state)
+        this.stateReceivedAt.set(message.playerId, performance.now())
+        break
+      case 'coins': this.coins = message.coins; break
+      case 'distraction': this.incoming = message; break
+      case 'escape-rejected': this.escapeRejected = message.message; break
+      case 'distraction-rejected':
+        this.purchase = { at: performance.now(), text: message.message }
+        break
+      case 'distraction-sent': {
+        this.coins = message.coins
+        const target = this.room.players.find(({ id }) => id === message.targetId)
+        this.purchase = { at: performance.now(), targetId: message.targetId,
+          text: `Sent ${message.kind} to ${target?.name ?? 'your friend'}!` }
+        break
+      }
       case 'caught': {
         const time = (message.at - this.start.startAt) / 1000
         this.alarms.push(time)
         this.caughtAt.set(message.playerId, time)
+        this.stateReceivedAt.delete(message.playerId)
         break
       }
       case 'left':
@@ -96,11 +122,13 @@ export class Multiplayer extends Phaser.Scene {
     this.name = this.registry.get('thief') ?? ''
     this.starting = false
     this.status = data?.status ?? ''
-    if (data?.match) {
+    if (data?.match?.socket.readyState === WebSocket.OPEN) {
       this.socket = data.match.socket
-      this.clockOffset = Date.now() - performance.now()
+      this.clockOffset = data.match.clockOffset
       this.listen(this.socket)
-      this.ping()
+    } else if (data?.match) {
+      this.lobby = undefined
+      this.status = 'Connection lost.'
     }
     this.cameras.main.setOrigin(0).setZoom(SCALE)
     this.draw(true)
@@ -125,6 +153,7 @@ export class Multiplayer extends Phaser.Scene {
   }
 
   update(): void {
+    if (this.lobby && this.socket?.readyState !== WebSocket.OPEN) { this.reset('Connection lost.'); return }
     if (!this.match) return
     if (this.match.lost) { this.reset('Connection lost.'); return }
     const seconds = Math.ceil((this.deadline - performance.now()) / 1000)
@@ -136,7 +165,6 @@ export class Multiplayer extends Phaser.Scene {
     this.match = undefined
     this.socket = undefined
     this.registry.set('thief', match.room.players.find(({ id }) => id === match.room.playerId)!.name)
-    startSignals(() => endFaceSession(this.game))
     this.scene.start('Heist', { map: 'hall', seed: match.start.seed, match })
   }
 
@@ -238,21 +266,26 @@ export class Multiplayer extends Phaser.Scene {
     }
     this.socket = socket
     this.clockOffset = Date.now() - performance.now()
+    this.pings = 0
+    this.bestRtt = Infinity
     this.timer = this.time.delayedCall(5000, () => {
       this.close()
       this.showStatus(unreachable)
     })
     socket.onopen = () => {
       if (this.socket !== socket) return
-      this.ping()
-      this.send(type === 'create' ? { type, name } : { type, name, code: this.code })
+      this.ping(() => this.send(type === 'create' ? { type, name } : { type, name, code: this.code }))
     }
     this.listen(socket)
   }
 
   private pingAt = 0
+  private pings = 0
+  private bestRtt = Infinity
+  private afterPings?: () => void
 
-  private ping(): void {
+  private ping(after?: () => void): void {
+    if (after) this.afterPings = after
     this.pingAt = performance.now()
     this.send({ type: 'ping' })
   }
@@ -262,7 +295,17 @@ export class Multiplayer extends Phaser.Scene {
       if (this.socket !== socket) return
       const message = JSON.parse(data) as ServerMessage
       if (message.type === 'pong') {
-        this.clockOffset = message.now - (this.pingAt + performance.now()) / 2
+        const now = performance.now()
+        const rtt = now - this.pingAt
+        if (rtt < this.bestRtt) {
+          this.bestRtt = rtt
+          this.clockOffset = message.now - (this.pingAt + now) / 2
+        }
+        if (++this.pings < 3) this.ping()
+        else {
+          this.afterPings?.()
+          this.afterPings = undefined
+        }
         return
       }
       this.timer?.remove()
@@ -279,6 +322,7 @@ export class Multiplayer extends Phaser.Scene {
       } else if (message.type === 'start' && this.lobby) {
         this.match = new Match(socket, this.lobby, message, this.clockOffset)
         this.deadline = message.startAt - this.clockOffset
+        startSignals(() => endFaceSession(this.game))
         this.draw(true)
       }
     }
@@ -321,6 +365,7 @@ export class Multiplayer extends Phaser.Scene {
     const socket = this.socket
     this.socket = undefined
     if (!socket) return
+    if (this.match) endFaceSession(this.game)
     socket.onopen = socket.onmessage = socket.onclose = null
     socket.close()
   }

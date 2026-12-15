@@ -1,3 +1,5 @@
+import { coinInReach } from '../../../shared/distractions.mjs'
+
 // Game rules, no Phaser. Numbers from BUILD_PLAN §6; tune here.
 export type Face = 'happy' | 'neutral' | 'surprise'
 export type Kind = 'statue' | 'portrait' | 'mummy' | 'armour'
@@ -46,6 +48,7 @@ export const TUNE = {
 }
 
 export const LESSON_AWAY = 3.2
+const MATCH_RECOVERY_SECONDS = 2
 export const MOVED_IN_LIGHT = "You moved.\nDon't move in the light."
 
 export interface Input extends Pt { // player feet position
@@ -55,6 +58,7 @@ export interface Input extends Pt { // player feet position
   headMoved: boolean // head crossed the threshold since last step
   talkStarted: boolean
   face: Face | null // strongest expression, if above threshold
+  canEscape?: boolean
   faceOk: boolean // validationCode === 0
 }
 
@@ -86,7 +90,7 @@ export function matchGuard(seed: number, index: number, time: number, alarms: re
     if (time < end) return { phase: 'warn', phaseLeft: end - time, watchT: 0, doubled: false }
     const start = end
     end += rand(TUNE.watch, rnd)
-    while (alarm < alarms.length && alarms[alarm] <= start) {
+    while (alarm < alarms.length && alarms[alarm] + 1 <= start) {
       end += TUNE.doubleTake
       alarm++
     }
@@ -137,6 +141,7 @@ function tickGuard(g: Guard, dt: number, rnd: () => number, warning = TUNE.warn)
 export function step(s: State, level: Level, inp: Input, dt: number, rnd = Math.random, tutorialFromX?: number): Event[] {
   const ev: Event[] = []
   if (s.over) return ev
+  if (level.entrances) s.invisibility = Math.max(0, s.invisibility - dt)
   const watcher = s.invisibility > 0 ? undefined : guardOver(s, level, inp)
   const lit = watcher?.g.phase === 'watch' ? watcher : undefined
   // Fairness: losing the face while lit pauses everything and never counts against you.
@@ -145,14 +150,14 @@ export function step(s: State, level: Level, inp: Input, dt: number, rnd = Math.
 
   s.time += dt
   s.speed = Math.max(0, s.speed - dt)
-  s.invisibility = Math.max(0, s.invisibility - dt)
+  if (!level.entrances) s.invisibility = Math.max(0, s.invisibility - dt)
   if (inp.blink) s.dry = 0
   const wasWatching = s.guards.map((g) => g.phase === 'watch')
   if (!level.entrances) s.guards.forEach((g, i) => tickGuard(g, dt, rnd, level.guards[i].warning))
   if (s.sus >= 85 && s.guards.some((g, i) => wasWatching[i] && g.phase === 'away')) ev.push('phew')
 
   if (level.painting && !s.loot && near(level.painting, inp, 16, 48)) { s.loot = true; ev.push('loot') }
-  if ((!level.painting || s.loot) && near(level.exit, inp, TUNE.exitReach, 8)) { s.over = 'escaped'; return ev }
+  if (inp.canEscape !== false && (!level.painting || s.loot) && near(level.exit, inp, TUNE.exitReach, 8)) { s.over = 'escaped'; return ev }
   if (tutorialFromX !== undefined && s.guards[0]?.phaseLeft === Infinity
     && (!level.checkpoints[0] || inp.x < level.checkpoints[0].x)
     && (inp.moving || inp.x !== tutorialFromX)) {
@@ -186,6 +191,8 @@ export function step(s: State, level: Level, inp: Input, dt: number, rnd = Math.
     // Match fairness: the shared clock can't pause, so a lost face while lit only skips the face checks.
     if (!inp.faceOk) return ev
     const bump = (n: number, why: string, e: Event): void => { s.sus = Math.min(100, s.sus + n); s.reason = why; ev.push(e) }
+    const litTime = level.entrances ? Math.min(dt, g.watchT) : dt
+    const afterGrace = level.entrances ? Math.min(dt, Math.max(0, g.watchT - TUNE.grace)) : dt
     const mummy = ex.kind === 'mummy', armour = ex.kind === 'armour'
     const checksBlink = !mummy && !armour && checks.includes('blink')
     if (checksBlink && inp.blink) { s.blinks++; bump(TUNE.blink, 'You blinked.\nBlink only when the light is off.', 'blink') }
@@ -195,13 +202,13 @@ export function step(s: State, level: Level, inp: Input, dt: number, rnd = Math.
     }
     if (checks.includes('talk') && inp.talkStarted) bump(TUNE.talk, 'You talked.\nKeep your mouth closed.', 'talk')
     if (mummy && g.watchT > TUNE.grace && !inp.eyesClosed) {
-      bump(TUNE.eyesOpenPerSec * dt, 'You opened your eyes.\nMummies keep their eyes shut.', 'eyesOpen')
+      bump(TUNE.eyesOpenPerSec * afterGrace, 'You opened your eyes.\nMummies keep their eyes shut.', 'eyesOpen')
     }
     if (!mummy && !armour && checks.includes('face') && g.watchT > TUNE.grace && inp.face !== ex.face) {
-      bump(TUNE.wrongFacePerSec * dt, 'Wrong face.\nCopy the face on the sign.', 'wrongFace')
+      bump(TUNE.wrongFacePerSec * afterGrace, 'Wrong face.\nCopy the face on the sign.', 'wrongFace')
     }
     if (checksBlink) {
-      s.dry += TUNE.dryPerSec * dt
+      s.dry += TUNE.dryPerSec * litTime
       if (s.dry >= 100) { s.dry = 0; s.blinks++; bump(TUNE.blink, 'Your eyes got tired.\nBlink when you see "!".', 'autoBlink') }
     } else if (!mummy || inp.eyesClosed) {
       s.dry = Math.max(0, s.dry - TUNE.dryRecoverPerSec * dt)
@@ -228,7 +235,7 @@ export function step(s: State, level: Level, inp: Input, dt: number, rnd = Math.
     }
   }
   for (const pickup of level.pickups ?? []) {
-    if (s.usedPickups.has(pickup) || !near(pickup, inp, 10, 14)) continue
+    if (s.usedPickups.has(pickup) || !coinInReach(pickup, inp)) continue
     if (pickup.kind === 'heart') {
       if (s.hearts >= 1) continue
       s.hearts++
@@ -256,6 +263,7 @@ function caught(s: State, level: Level, why: string, ev: Event[], rnd: () => num
     s.hearts--
     resetGuards(s, level, rnd)
     s.reason = why
+    if (level.entrances) s.invisibility = MATCH_RECOVERY_SECONDS
     ev.push('heartUsed')
   } else {
     s.over = 'caught'
@@ -266,7 +274,8 @@ function caught(s: State, level: Level, why: string, ev: Event[], rnd: () => num
 export function respawn(s: State, level: Level, rnd = Math.random, tutorial = false): Pt {
   resetGuards(s, level, rnd)
   s.loot = s.checkpoint.loot
-  s.speed = s.invisibility = 0
+  s.speed = 0
+  s.invisibility = level.entrances ? MATCH_RECOVERY_SECONDS : 0
   if (tutorial) {
     // Refill the current lesson's supplies so an expired boost can be practised again.
     for (const pickup of level.pickups ?? []) {

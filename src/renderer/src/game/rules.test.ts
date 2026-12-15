@@ -1,4 +1,5 @@
 import { expect, test } from 'vitest'
+import { distractionDuringFreeze, DISTRACTIONS } from '../../../shared/distractions.mjs'
 import tutorialMap from '../maps/tutorial.json'
 import map from '../maps/grand-hall.json'
 import { exhibitAt, inRect, LESSON_AWAY, guardOver, levelFromTiled, matchGuard, newState, respawn, step, syncMatchGuards, topFace, TUNE, type Input, type State } from './rules'
@@ -7,6 +8,30 @@ const level = levelFromTiled(map)
 const ex = level.exhibits.find((e) => e.y === level.spawn.y && e.face)! // first face exhibit on floor 1
 const g1 = level.guards.findIndex((g) => g.zone.y + g.zone.h === ex.y) // the floor-1 guard
 const idle: Input = { x: ex.x, y: ex.y, moving: false, blink: false, headMoved: false, talkStarted: false, face: ex.face ?? null, eyesClosed: false, faceOk: true }
+
+test('a distraction leaves suspicion and catches to the face and movement rules', () => {
+  const match = levelFromTiled(map, 1234, 0)
+  const now = 6
+  const baseline = newState(match)
+  syncMatchGuards(baseline, match, now, [])
+  const stand = match.exhibits.find((exhibit) =>
+    exhibit.kind === 'statue' && guardOver(baseline, match, exhibit)?.g.phase === 'watch')!
+  expect(stand).toBeDefined()
+  for (const kind of DISTRACTIONS) {
+    for (const moving of [false, true]) {
+      const clean = newState(match)
+      const distracted = newState(match)
+      for (const state of [clean, distracted]) {
+        syncMatchGuards(state, match, now, [])
+        state.sus = 90
+      }
+      const input = { ...idle, ...stand, face: stand.face!, moving }
+      expect(distractionDuringFreeze({ kind, from: 'The Fox', freeze: 1 }, 1, true)?.kind).toBe(kind)
+      expect(step(distracted, match, input, 0.05)).toEqual(step(clean, match, input, 0.05))
+      expect([distracted.sus, distracted.over, distracted.catches]).toEqual([90, moving ? 'caught' : null, Number(moving)])
+    }
+  }
+})
 
 test('match guards agree through catches, respawns and local double takes', () => {
   const aLevel = levelFromTiled(map, 1234, 0), bLevel = levelFromTiled(map, 1234, 1)
@@ -29,6 +54,33 @@ test('match guards agree through catches, respawns and local double takes', () =
   expect(b.catches).toBe(0)
 })
 
+test('a match heart and lantern respawn each protect the thief for two seconds', () => {
+  const match = levelFromTiled(map, 1234, 0)
+  const state = newState(match)
+  const input = { ...idle, ...match.spawn, moving: true }
+  const guard = guardOver(state, match, input)!.g
+  guard.phase = 'watch'
+
+  state.hearts = 1
+  expect(step(state, match, input, 0.1)).toContain('heartUsed')
+  expect(state.catches).toBe(1)
+  expect(state.invisibility).toBe(2)
+  expect(step(state, match, input, 1.9)).toEqual([])
+  expect(state.catches).toBe(1)
+  step(state, match, input, 0.2)
+  expect(state.over).toBe('caught')
+
+  const checkpoint = respawn(state, match)
+  expect(checkpoint.x).toBe(match.spawn.x)
+  expect(guard.phase).toBe('watch')
+  expect(state.invisibility).toBe(2)
+  step(state, match, input, 1.9)
+  expect(state.over).toBeNull()
+  expect(state.catches).toBe(2)
+  step(state, match, input, 0.2)
+  expect(state.catches).toBe(3)
+})
+
 test('server alarm timestamps extend the next watch for every guard equally', () => {
   const seed = 1234, alarms = [1, 1.5]
   const aLevel = levelFromTiled(map, seed, 0), bLevel = levelFromTiled(map, seed, 3)
@@ -39,6 +91,7 @@ test('server alarm timestamps extend the next watch for every guard equally', ()
     const base = matchGuard(seed, i, t, [])
     expect(matchGuard(seed, i, t, alarms).phaseLeft - base.phaseLeft).toBeCloseTo(TUNE.doubleTake * 2)
     expect(matchGuard(seed, i, t, [t + 0.1])).toEqual(base)
+    expect(matchGuard(seed, i, t, [t - 0.8])).toEqual(base)
     const after = t + base.phaseLeft + 0.1
     syncMatchGuards(a, aLevel, after, alarms)
     syncMatchGuards(b, bLevel, after, [...alarms])
@@ -50,9 +103,12 @@ test('server alarm timestamps extend the next watch for every guard equally', ()
 
 test('four thieves have distinct exits, shared layouts and personal pickups', () => {
   const levels = Array.from({ length: 4 }, (_, i) => levelFromTiled(map, 1234, i))
-  expect(new Set(levels.map(({ spawn }) => spawn.x)).size).toBe(4)
+  const entrances = levels.map(({ spawn }) => spawn.x)
+  expect(new Set(entrances).size).toBe(4)
+  expect(Math.max(...entrances) - Math.min(...entrances)).toBeLessThanOrEqual(64)
   for (const level of levels) {
     expect(level.exit).toEqual(level.spawn)
+    expect(exhibitAt(level, level.spawn)).toBeUndefined()
     expect(level.painting).toEqual(levels[0].painting)
     expect(level.pickups).toEqual(levels[0].pickups)
     expect(level.pickups!.filter(({ kind }) => kind === 'coin')).toHaveLength(15)

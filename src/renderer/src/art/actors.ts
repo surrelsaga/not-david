@@ -1,6 +1,6 @@
 import type Phaser from 'phaser'
 import { ICONS } from './icons'
-import { DISTRACTION_SPRITES } from './distractions'
+import { DISTRACTION_ICONS, DISTRACTION_SPRITES } from './distractions'
 import { SPRITES, THIEF, THIEF_RECOLOUR, spriteToRGBA, type RecolourMap, type SpriteSet } from './sprites'
 
 export const artKey = (set: string, frame = 'default'): string => `actor-${set}-${frame}`
@@ -34,8 +34,7 @@ function register(scene: Phaser.Scene, name: string, set: SpriteSet & {
 }
 
 export function preloadActors(scene: Phaser.Scene): void {
-  const { coin, coinHud } = DISTRACTION_SPRITES
-  for (const [name, set] of Object.entries({ ...SPRITES, icon: ICONS, coin, coinHud, stoneHead })) register(scene, name, set)
+  for (const [name, set] of Object.entries({ ...SPRITES, icon: ICONS, ...DISTRACTION_SPRITES, distractionIcon: DISTRACTION_ICONS, stoneHead })) register(scene, name, set)
   for (const [look, recolour] of Object.entries(THIEF_RECOLOUR)) register(scene, look, THIEF, recolour)
   registerTallPortrait(scene)
 }

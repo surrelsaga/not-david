@@ -1,11 +1,14 @@
+import { isDistraction, type Distraction } from './distractions.mts'
+
 export const ROOM_LETTERS = 'ABCDEFGHJKLMNPQRSTUVWXYZ'
 export const MAX_NAME_LENGTH = 16
 export const MAX_MESSAGE_BYTES = 2048
 export const MAX_PLAYERS = 4
+export const MIN_MATCH_SECONDS = 20
 export const THIEF_ANIMS = ['idle', 'walk', 'jump', 'climb'] as const
 export type ThiefState = {
   x: number; y: number; facing: -1 | 1; anim: typeof THIEF_ANIMS[number]
-  frozen: boolean; suspicion: number; loot: boolean; caught: boolean; coins: number
+  frozen: boolean; freeze?: number; suspicion: number; loot: boolean; caught: boolean; coins: number
 }
 
 export type ClientMessage =
@@ -14,6 +17,7 @@ export type ClientMessage =
   | { type: 'ready'; ready: boolean }
   | { type: 'leave' | 'start' | 'ping' | 'caught' | 'escaped' | 'back' }
   | { type: 'state'; state: ThiefState }
+  | { type: 'distract'; targetId: string; freeze: number; kind: Distraction }
 
 export type Player = { id: string; name: string; host: boolean; ready: boolean }
 export type Lobby = { type: 'lobby'; code: string; playerId: string; players: Player[] }
@@ -24,6 +28,10 @@ export type ServerMessage = Lobby | Start | { type: 'pong'; now: number } | { ty
   | { type: 'caught'; playerId: string; at: number }
   | { type: 'left'; playerId: string }
   | { type: 'ranking'; standings: Standing[] }
+  | { type: 'coins'; coins: number }
+  | { type: 'distraction'; from: string; freeze: number; kind: Distraction }
+  | { type: 'distraction-sent'; targetId: string; kind: Distraction; coins: number }
+  | { type: 'distraction-rejected' | 'escape-rejected'; message: string }
 
 const roomCode = new RegExp('^[' + ROOM_LETTERS + ']{4}$')
 export function isRoomCode(code: string): boolean {
@@ -62,6 +70,12 @@ export function parseClientMessage(raw: string): ClientMessage | undefined {
     case 'back':
       if (fields === 1) return { type: value.type }
       return
+    case 'distract':
+      if (fields === 4 && 'targetId' in value && typeof value.targetId === 'string' && value.targetId.length === 36 &&
+        'freeze' in value && isFreeze(value.freeze) && 'kind' in value && isDistraction(value.kind)) {
+        return { type: 'distract', targetId: value.targetId, freeze: value.freeze, kind: value.kind }
+      }
+      return
     case 'state':
       if (fields === 2 && 'state' in value && isThiefState(value.state)) {
         return { type: 'state', state: value.state }
@@ -69,12 +83,14 @@ export function parseClientMessage(raw: string): ClientMessage | undefined {
   }
 }
 
+const isFreeze = (n: unknown): n is number => typeof n === 'number' && Number.isSafeInteger(n) && n > 0
+
 function isThiefState(value: unknown): value is ThiefState {
-  if (!value || typeof value !== 'object' || Object.keys(value).length !== 9) return false
+  if (!value || typeof value !== 'object' || Object.keys(value).length !== ('freeze' in value ? 10 : 9)) return false
   const s = value as Record<string, unknown>
   const inRange = (n: unknown, max: number) => typeof n === 'number' && Number.isFinite(n) && n >= 0 && n <= max
   return inRange(s.x, 1024) && inRange(s.y, 640) && (s.facing === -1 || s.facing === 1) &&
     THIEF_ANIMS.some((anim) => anim === s.anim) && inRange(s.suspicion, 100) &&
-    typeof s.frozen === 'boolean' && typeof s.loot === 'boolean' && typeof s.caught === 'boolean' &&
+    typeof s.frozen === 'boolean' && (!('freeze' in s) || (s.frozen && !s.caught && isFreeze(s.freeze))) && typeof s.loot === 'boolean' && typeof s.caught === 'boolean' &&
     inRange(s.coins, 15) && Number.isInteger(s.coins)
 }

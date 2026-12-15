@@ -5,6 +5,7 @@ import { getVolume, isMuted, playSound, setVolume, toggleMute } from './audio'
 import { Heist, W, H, SCALE } from './scenes'
 import { menuRows, onMenuKey } from './menu'
 import { uiText } from './title'
+import { fliesEnabled, toggleFlies } from './distraction-view'
 import { setTutorialDone } from './tutorial-progress'
 
 export class Settings extends Phaser.Scene {
@@ -16,7 +17,7 @@ export class Settings extends Phaser.Scene {
     const heist = from === 'Heist' ? this.scene.get('Heist') as Heist : undefined
     const inMatch = !!heist?.match
     this.add.rectangle(0, 0, W, H, PAL.night0, 0.67).setOrigin(0)
-    drawMuseumFrame(this.add.graphics(), 95, 43, 290, inMatch ? 137 : 184)
+    drawMuseumFrame(this.add.graphics(), 95, 43, 290, inMatch ? 161 : 204)
     this.add.text(115, 54, 'Settings', uiText(6, PAL.gold3))
 
     let replay = false
@@ -27,7 +28,7 @@ export class Settings extends Phaser.Scene {
         return
       }
       if (from === 'Heist' && replay) {
-        const { returnToMultiplayer } = this.scene.get('Heist') as Heist
+        const returnToMultiplayer = heist?.returnToMultiplayer || heist?.isMpTutorial
         this.scene.stop('Hud')
         this.scene.stop('Heist')
         this.scene.start('Heist', { map: 'tutorial', returnToMultiplayer })
@@ -50,6 +51,7 @@ export class Settings extends Phaser.Scene {
     const menu = menuRows(this, 111, 99, 258, 24, [
       { label: 'Volume', action: () => changeVolume(10) },
       { label: 'Sound', action: () => { toggleMute(this); refresh() } },
+      { label: 'Fly distraction', action: () => { toggleFlies(); refresh() } },
       ...(inMatch ? [{ label: 'Leave room', action: () => heist!.exitMatch(true) }] : [
         { label: 'Replay tutorial', action: () => {
           setTutorialDone(this, false)
@@ -57,13 +59,12 @@ export class Settings extends Phaser.Scene {
             if (key.startsWith('coach-seen-')) this.registry.remove(key)
           }
           replay = true
-          menu.setLabel(2, 'Replay tutorial  On')
+          menu.setLabel(3, 'Replay tutorial  On')
         } },
-        ...(from === 'Heist' ? [{ label: 'Quit to title', action: quitToTitle }] : []),
-        { label: 'Back', tag: 'Esc', action: close }
-      ])
+        ...(from === 'Heist' ? [{ label: 'Quit to title', action: quitToTitle }] : [])
+      ]),
+      { label: 'Back', tag: 'Esc', action: close }
     ], uiText(3))
-    if (inMatch) this.add.text(115, 157, 'Esc to close', uiText(2, PAL.marble3))
     const sliderX = 240, sliderWidth = 84
     this.add.rectangle(sliderX, 99, sliderWidth, 8, PAL.night0).setOrigin(0, 0.5)
       .setStrokeStyle(1, PAL.night5)
@@ -77,6 +78,7 @@ export class Settings extends Phaser.Scene {
       fill.setSize(Math.round((sliderWidth - 2) * volume / 100), 4)
       knob.x = sliderX + 1 + fill.width
       percent.setText(String(volume))
+      menu.setLabel(2, fliesEnabled() ? 'Fly distraction  On' : 'Fly distraction  Off')
       menu.setLabel(1, isMuted(this) ? 'Sound  Off' : 'Sound  On')
     }
     const changeVolume = (delta: number) => {

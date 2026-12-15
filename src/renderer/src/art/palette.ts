@@ -4,6 +4,7 @@ export const PAL = {
   marble0: 0x5e5650, marble1: 0x8a8078, marble2: 0xb5aa9c, marble3: 0xd8cfc0, marble4: 0xf2ebde,
   wood0: 0x2a1a14, wood1: 0x4a2e20, wood2: 0x6e4630,
   gold0: 0x6b4a1a, gold1: 0xb8862e, gold2: 0xe8b84a, gold3: 0xfff0a0,
+  slime0: 0x39764a, slime1: 0x9cdd63,
   red0: 0x4a0f1e, red1: 0x8a1c30, red2: 0xc0344a,
   moon0: 0x5a7ab0, moon1: 0x9ec0e8,
   beam: 0xfff4d6, guard0: 0x16233a, guard1: 0x2e4468,

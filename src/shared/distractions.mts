@@ -1,0 +1,19 @@
+export const DISTRACTION_PRICES = { pigeon: 3, spider: 5, fly: 8, slime: 5 } as const
+export type Distraction = keyof typeof DISTRACTION_PRICES
+export const DISTRACTIONS = Object.keys(DISTRACTION_PRICES) as Distraction[]
+
+export const isDistraction = (value: unknown): value is Distraction =>
+  typeof value === 'string' && Object.hasOwn(DISTRACTION_PRICES, value)
+
+export const canAfford = (coins: number, kind: Distraction): boolean => coins >= DISTRACTION_PRICES[kind]
+
+export const coinInReach = (coin: { x: number; y: number }, feet: { x: number; y: number }): boolean =>
+  Math.abs(coin.x - feet.x) <= 10 && Math.abs(coin.y - feet.y) <= 14
+
+export type IncomingDistraction = { kind: Distraction; from: string; freeze: number }
+export function distractionDuringFreeze(
+  incoming: IncomingDistraction | undefined, freeze: number | undefined, showFlies: boolean
+): IncomingDistraction | undefined {
+  if (incoming?.freeze === freeze && (showFlies || incoming?.kind !== 'fly')) return incoming
+}
+

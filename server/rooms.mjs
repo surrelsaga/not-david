@@ -1,11 +1,20 @@
 import { randomInt, randomUUID } from 'node:crypto'
 import { createServer } from 'node:http'
 import { WebSocket, WebSocketServer } from 'ws'
-import { MAX_MESSAGE_BYTES, MAX_PLAYERS, ROOM_LETTERS, parseClientMessage } from '../src/shared/protocol.mts'
+import { MAX_MESSAGE_BYTES, MAX_PLAYERS, MIN_MATCH_SECONDS, ROOM_LETTERS, parseClientMessage } from '../src/shared/protocol.mts'
+
+import { canAfford, coinInReach, DISTRACTION_PRICES } from '../src/shared/distractions.mts'
+import hall from '../src/renderer/src/maps/grand-hall.json' with { type: 'json' }
+
+const coins = hall.layers.find(({ name }) => name === 'objects').objects
+  .filter(({ type, properties }) => type === 'pickupSlot' && properties.some(({ value }) => value === 'coin'))
+const STATE_FRESH_MS = 400
 
 const ROOM_IDLE_MS = 10 * 60_000
 const SOCKET_IDLE_MS = 60_000
 const START_DELAY_MS = 4_000
+const CAUGHT_COOLDOWN_MS = 1_500
+const MAX_ALARMS = 32
 const RATE_PER_SECOND = 30
 const MAX_CONNECTIONS = 256
 const MAX_ROOMS = 128
@@ -15,7 +24,8 @@ const MAX_FAILED_JOINS = 5
 
 export function createRoomServer({
   idleMs = ROOM_IDLE_MS, startDelayMs = START_DELAY_MS, socketIdleMs = SOCKET_IDLE_MS,
-  maxConnections = MAX_CONNECTIONS, maxRooms = MAX_ROOMS, joinCooldownMs = JOIN_COOLDOWN_MS
+  maxConnections = MAX_CONNECTIONS, maxRooms = MAX_ROOMS, joinCooldownMs = JOIN_COOLDOWN_MS,
+  minimumEscapeMs = MIN_MATCH_SECONDS * 1000, caughtCooldownMs = CAUGHT_COOLDOWN_MS, maxAlarms = MAX_ALARMS
 } = {}) {
   const http = createServer((req, res) => {
     const healthy = req.method === 'GET' && req.url === '/health'
@@ -139,8 +149,34 @@ export function createRoomServer({
             return error('Wait for at least two ready players.')
           }
           const start = { type: 'start', seed: randomInt(1000, 100_000), startAt: serverTime() + startDelayMs }
-          room.match = { startAt: start.startAt, standings: room.members.map(({ id }) => ({ id })) }
+          room.match = { startAt: start.startAt, alarmCount: 0, standings: room.members.map(({ id }) => ({ id })) }
+          for (const member of room.members) {
+            member.bank = 0
+            member.collected = new Set()
+            member.state = undefined
+            member.lastDistractedFreeze = 0
+            member.lastCaughtAt = -Infinity
+          }
           broadcast(room, start)
+          return
+        }
+        case 'distract': {
+          const reject = (message) => send(socket, { type: 'distraction-rejected', message })
+          if (!room?.match || serverTime() < room.match.startAt) return reject('The match has not started.')
+          const { targetId, kind, freeze } = message
+          const target = room.members.find(({ id }) => id === targetId)
+          const escaped = (id) => room.match.standings.some((row) => row.id === id && row.escapedAt !== undefined)
+          if (escaped(player.id) || player.state?.caught) return reject('You cannot send right now.')
+          if (!target || target === player || escaped(targetId) || target.state?.freeze !== freeze ||
+              now - target.stateAt > STATE_FRESH_MS) return reject('That thief is not frozen.')
+          if (target.lastDistractedFreeze >= freeze) return reject('Already distracted this freeze.')
+          if (!canAfford(player.bank, kind)) return reject('Not enough coins.')
+          target.lastDistractedFreeze = freeze
+          player.bank -= DISTRACTION_PRICES[kind]
+          player.state = player.state && { ...player.state, coins: player.bank }
+          if (player.state) broadcast(room, { type: 'state', playerId: player.id, state: player.state }, player)
+          send(socket, { type: 'distraction-sent', targetId, kind, coins: player.bank })
+          send(target.socket, { type: 'distraction', from: player.name, freeze, kind })
           return
         }
         case 'state':
@@ -152,15 +188,32 @@ export function createRoomServer({
           if (at < room.match.startAt) return
           const standing = room.match.standings.find(({ id }) => id === player.id)
           if (message.type === 'back') {
-            if (standing.escapedAt === undefined) return
+            if (room.match.standings.some((row) => !row.left && row.escapedAt === undefined)) return
             room.match = undefined
             for (const member of room.members) member.ready = false
             broadcastLobby(room)
           } else if (standing.escapedAt === undefined && message.type === 'state') {
-            broadcast(room, { ...message, playerId: player.id }, player)
+            const before = player.bank
+            if (!message.state.caught) coins.forEach((coin, index) => {
+              if (player.collected.has(index) || !coinInReach(coin, message.state)) return
+              player.collected.add(index)
+              player.bank++
+            })
+            if (player.bank !== before) send(socket, { type: 'coins', coins: player.bank })
+            player.state = { ...message.state, coins: player.bank }
+            player.stateAt = now
+            broadcast(room, { type: 'state', playerId: player.id, state: player.state }, player)
           } else if (standing.escapedAt === undefined && message.type === 'caught') {
-            broadcast(room, { type: 'caught', playerId: player.id, at })
+            if (player.state) player.state = { ...player.state, freeze: undefined, caught: true }
+            if (at - player.lastCaughtAt >= caughtCooldownMs && room.match.alarmCount < maxAlarms) {
+              player.lastCaughtAt = at
+              room.match.alarmCount++
+              broadcast(room, { type: 'caught', playerId: player.id, at })
+            }
           } else if (standing.escapedAt === undefined && message.type === 'escaped') {
+            if (!player.state?.loot || at - room.match.startAt < minimumEscapeMs) {
+              return send(socket, { type: 'escape-rejected', message: 'Bring the painting to your exit after 20 seconds.' })
+            }
             standing.escapedAt = at
             // Keep arrival order even when two messages land in the same millisecond.
             room.match.standings.splice(room.match.standings.indexOf(standing), 1)

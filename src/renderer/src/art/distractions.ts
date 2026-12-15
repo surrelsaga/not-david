@@ -74,8 +74,7 @@ export const SPIDER_STRAND = {
   frames: { default: ['l', 'm', 'm', 'l', 'm', 'm'] }
 } as const satisfies SpriteSet<'default'>
 
-// PAL has no green. Use the amber ramp until a slime ramp is available.
-const SLIME_LEGEND = { o: 'night0', d: 'gold0', m: 'gold1', h: 'gold2', w: 'gold3' } as const satisfies Legend
+const SLIME_LEGEND = { o: 'night0', d: 'slime0', m: 'slime0', h: 'slime1', w: 'slime1' } as const satisfies Legend
 
 // Repeat the strip at y=0 in screen coordinates and spawn drips under the low lobes.
 export const SLIME_EDGE = {
@@ -277,7 +276,7 @@ export const DISTRACTION_ICONS = {
   size: { w: 9, h: 9 },
   legend: {
     o: 'night0', p: 'night5', b: 'moon0', c: 'moon1', s: 'marble2',
-    w: 'marble4', r: 'red2', d: 'gold0', m: 'gold1', h: 'gold2', l: 'gold3'
+    w: 'marble4', r: 'red2', d: 'slime0', m: 'slime0', h: 'slime1', l: 'slime1'
   },
   frames: {
     spider: [

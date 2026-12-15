@@ -11,7 +11,7 @@ import { menuRows, onMenuKey } from './menu'
 import { playSound } from './audio'
 import { endFaceSession } from './face/session'
 import { startSignals } from './signals'
-import { tutorialDone } from './tutorial-progress'
+import { openMultiplayer, tutorialDone } from './tutorial-progress'
 
 export const uiText = (size: number, color: number = PAL.marble4): Phaser.Types.GameObjects.Text.TextStyle => ({
   fontFamily: FONT, fontSize: `${16 * size / SCALE}px`, color: hex(color), resolution: SCALE,
@@ -58,7 +58,7 @@ export class Title extends Phaser.Scene {
       } },
       { label: 'Multiplayer', action: () => {
         if (!agreed) { flashBox(); return }
-        if (tutorialDone(this)) this.scene.start('Multiplayer')
+        if (tutorialDone(this)) openMultiplayer(this)
         else {
           startSignals(() => endFaceSession(this.game))
           this.scene.start('Heist', { map: 'tutorial', returnToMultiplayer: true })

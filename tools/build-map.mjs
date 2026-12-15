@@ -6,6 +6,7 @@
 //   W  window         L  sconce            B  banner   *  chandelier (all decor)
 //   S  spawn          E  exit           P  painting         C  checkpoint
 //   A  match entrance and exit           o  match coin
+//   @  solo spawn and match entrance
 //   F  fixed fake painting
 //   <  guard looking left               >  guard looking right
 //   b  left-facing blink guard   t  left-facing talk guard   g  left-facing movement-only guard
@@ -61,7 +62,11 @@ function zone(c, r, dir) {
 }
 
 rows.forEach((row, r) => [...row].forEach((ch, c) => {
-  if (ch === 'S') add('spawn', c, r)
+  if (ch === '@') {
+    add('spawn', c, r)
+    add('entrance', c, r)
+  }
+  else if (ch === 'S') add('spawn', c, r)
   else if (ch === 'E') add('exit', c, r)
   else if (ch === 'A') add('entrance', c, r)
   else if (ch === '?') add('exhibitSlot', c, r)

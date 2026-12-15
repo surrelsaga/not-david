@@ -2,6 +2,7 @@ import { once } from 'node:events'
 import { setTimeout as delay } from 'node:timers/promises'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { WebSocket } from 'ws'
+import hall from '../src/renderer/src/maps/grand-hall.json' with { type: 'json' }
 import { createRoomServer } from './rooms.mjs'
 
 describe('room server', () => {
@@ -166,8 +167,90 @@ describe('room server', () => {
     await closed
   })
 
-  it('relays state and alarms within a room and ranks escapes after the host leaves', async () => {
+  it('requires a current freeze and earned coins, and charges once per freeze', async () => {
     await listen({ startDelayMs: 0 })
+    const { host, lobby } = await create()
+    const { guest, reply } = await join(lobby.code)
+    await host.next()
+    for (const client of [host, guest]) {
+      client.send({ type: 'ready', ready: true })
+      await Promise.all([host.next(), guest.next()])
+    }
+    host.send({ type: 'start' })
+    await Promise.all([host.next(), guest.next()])
+    const position = { x: 1, y: 1, facing: 1, anim: 'idle', frozen: false, suspicion: 0, loot: false, caught: false, coins: 15 }
+    const sendPigeon = (freeze = 1) => host.send({ type: 'distract', kind: 'pigeon', targetId: reply.playerId, freeze })
+    const report = (client, state) => client.send({ type: 'state', state: { ...position, ...state } })
+    report(host, {})
+    expect((await guest.next()).state.coins).toBe(0)
+    report(guest, { frozen: true })
+    await host.next()
+    sendPigeon()
+    expect(await host.next()).toMatchObject({ type: 'distraction-rejected', message: 'That thief is not frozen.' })
+    report(guest, { frozen: true, freeze: 1 })
+    await host.next()
+    sendPigeon()
+    expect(await host.next()).toMatchObject({ type: 'distraction-rejected', message: 'Not enough coins.' })
+
+    const pickups = hall.layers.find(({ name }) => name === 'objects').objects.filter(({ type, properties }) =>
+      type === 'pickupSlot' && properties.some(({ value }) => value === 'coin'))
+    for (const [i, { x, y }] of pickups.slice(0, 6).entries()) {
+      report(host, { x, y })
+      expect(await host.next()).toEqual({ type: 'coins', coins: i + 1 })
+      expect((await guest.next()).state.coins).toBe(i + 1)
+      report(host, { x, y })
+      expect((await guest.next()).state.coins).toBe(i + 1)
+    }
+
+    sendPigeon()
+    expect(await host.next()).toMatchObject({ type: 'distraction-sent', coins: 3 })
+    expect((await guest.next()).state.coins).toBe(3)
+    expect(await guest.next()).toEqual({ type: 'distraction', from: 'Fox', freeze: 1, kind: 'pigeon' })
+    sendPigeon()
+    expect(await host.next()).toMatchObject({ type: 'distraction-rejected', message: 'Already distracted this freeze.' })
+    report(guest, {})
+    await host.next()
+    report(guest, { frozen: true, freeze: 2 })
+    await host.next()
+    sendPigeon(2)
+    expect(await host.next()).toMatchObject({ type: 'distraction-sent', coins: 0 })
+    expect((await guest.next()).state.coins).toBe(0)
+    expect(await guest.next()).toMatchObject({ type: 'distraction', freeze: 2 })
+  })
+
+  it('rejects early escapes even with the painting, and limits alarms per player and per match', async () => {
+    await listen({ startDelayMs: 0, maxAlarms: 2 })
+    const { host, lobby } = await create()
+    const { guest, reply } = await join(lobby.code)
+    await host.next()
+    for (const client of [host, guest]) {
+      client.send({ type: 'ready', ready: true })
+      await Promise.all([host.next(), guest.next()])
+    }
+    host.send({ type: 'start' })
+    await Promise.all([host.next(), guest.next()])
+    host.send({ type: 'state', state: { x: 1, y: 1, facing: 1, anim: 'idle', frozen: false,
+      suspicion: 0, loot: true, caught: false, coins: 0 } })
+    expect((await guest.next()).state.loot).toBe(true)
+    host.send({ type: 'escaped' })
+    expect(await host.next()).toMatchObject({ type: 'escape-rejected' })
+    host.send({ type: 'caught' })
+    for (const client of [host, guest]) expect(await client.next()).toMatchObject({ type: 'caught', playerId: lobby.playerId })
+    host.send({ type: 'caught' })
+    host.send({ type: 'ping' })
+    expect((await host.next()).type).toBe('pong')
+    guest.send({ type: 'caught' })
+    for (const client of [host, guest]) expect(await client.next()).toMatchObject({ type: 'caught', playerId: reply.playerId })
+    await delay(1500)
+    host.send({ type: 'caught' })
+    for (const client of [host, guest]) {
+      client.send({ type: 'ping' })
+      expect((await client.next()).type).toBe('pong')
+    }
+  })
+
+  it('relays state and alarms within a room and ranks escapes after the host leaves', async () => {
+    await listen({ startDelayMs: 0, minimumEscapeMs: 0 })
     const { host, lobby } = await create()
     const { host: outsider } = await create('Owl')
     const { guest, reply } = await join(lobby.code)
@@ -183,7 +266,7 @@ describe('room server', () => {
     const [start] = await Promise.all(players.map((client) => client.next()))
     const state = { x: 200, y: 608, facing: 1, anim: 'idle', frozen: true, suspicion: 70, loot: false, caught: false, coins: 2 }
     host.send({ type: 'state', state })
-    for (const other of [guest, third]) expect(await other.next()).toEqual({ type: 'state', playerId: lobby.playerId, state })
+    for (const other of [guest, third]) expect(await other.next()).toEqual({ type: 'state', playerId: lobby.playerId, state: { ...state, coins: 0 } })
     host.send({ type: 'caught' })
     const alarms = await Promise.all(players.map((client) => client.next()))
     expect(alarms[0]).toMatchObject({ type: 'caught', playerId: lobby.playerId, at: expect.any(Number) })
@@ -196,12 +279,20 @@ describe('room server', () => {
       expect((await other.next()).standings.at(-1)).toEqual({ id: lobby.playerId, left: true })
     }
     third.send({ type: 'escaped' })
+    expect(await third.next()).toMatchObject({ type: 'escape-rejected' })
+    third.send({ type: 'state', state: { ...state, loot: true } })
+    expect((await guest.next()).state.loot).toBe(true)
+    third.send({ type: 'escaped' })
     const first = await guest.next()
     expect(first).toEqual(await third.next())
     expect(first.standings).toEqual([
       { id: thirdLobby.playerId, escapedAt: expect.any(Number) }, { id: reply.playerId }, { id: lobby.playerId, left: true }
     ])
-    third.send({ type: 'escaped' })
+    third.send({ type: 'back' })
+    third.send({ type: 'ping' })
+    expect((await third.next()).type).toBe('pong')
+    guest.send({ type: 'state', state: { ...state, loot: true } })
+    expect((await third.next()).state.loot).toBe(true)
     guest.send({ type: 'escaped' })
     const second = await guest.next()
     expect(second).toEqual(await third.next())
