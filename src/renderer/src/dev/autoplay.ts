@@ -14,15 +14,17 @@ type Step =
 
 const F1 = 608, F2 = 416, F3 = 208
 // Jump x with a sign: +x jumps while moving right past x, -x while moving left past x.
-const ROUTE: Step[] = [
-  // floor 1, outbound
+const LOWER_OUT: Step[] = [
   { go: 216 }, { wait: true },
   { go: 440, jumps: [306] }, { wait: true },
   { go: 632, jumps: [560] }, { wait: true },
   { go: 872 }, { wait: true },
+]
+const MIDDLE_OUT: Step[] = [
   { go: 936 }, { climb: -1, until: F2 - 12 }, { wait: true, for: { x: 888, y: F2 } }, { go: 888 }, { wait: true },
-  // floor 2, outbound
-  { go: 632, jumps: [-794, -686] }, { wait: true },
+  { go: 632, jumps: [-794, -686] }, { wait: true }
+]
+const UPPER_OUT: Step[] = [
   { go: 520 }, { wait: true, for: { x: 424, y: F2 } },
   { go: 424 }, { wait: true },
   { go: 184, jumps: [-400, -350] }, { wait: true },
@@ -42,10 +44,13 @@ const ROUTE: Step[] = [
   // floor 2, back
   { go: 424, jumps: [206, 262, 326] }, { wait: true },
   { go: 520 }, { wait: true, for: { x: 632, y: 368 } },
-  { go: 632, jumps: [578] }, { wait: true },
+  { go: 632, jumps: [578] }, { wait: true }
+]
+const MIDDLE_BACK: Step[] = [
   { go: 888, jumps: [726] }, { wait: true },
   { go: 936 }, { climb: 1, until: F1 }, { wait: true, for: { x: 872, y: F1 } }, { go: 872 }, { wait: true },
-  // floor 1, back
+]
+const LOWER_BACK: Step[] = [
   { go: 632, jumps: [-698] }, { wait: true },
   { go: 440 }, { wait: true },
   { go: 216, jumps: [-366] }, { wait: true },
@@ -53,6 +58,20 @@ const ROUTE: Step[] = [
 ]
 
 export class Bot {
+  private readonly route: Step[]
+
+  constructor(level: Level) {
+    const floor = level.painting?.y
+    this.route = [...LOWER_OUT]
+    if (floor !== F1) {
+      this.route.push(...MIDDLE_OUT)
+      if (floor !== F2) this.route.push(...UPPER_OUT)
+      this.route.push(...MIDDLE_BACK)
+    }
+    this.route.push(...LOWER_BACK)
+    console.log(`[bot] seed ${level.seed}, real painting at ${level.painting?.x},${floor}`)
+  }
+
   private i = 0
   private lastCp = 0
   private cpKey = ''
@@ -78,7 +97,7 @@ export class Bot {
     }
     this.wasCaught = false
     if (s.over === 'escaped') return c
-    const step = ROUTE[this.i]
+    const step = this.route[this.i]
     if (!step) return c
 
     if ('go' in step) {
@@ -111,5 +130,5 @@ export class Bot {
 
   private next(): void { this.i++; this.fired.clear(); this.sawActive = false; this.waitStart = -1 }
   private restartAt(i: number): void { this.i = i; this.fired.clear(); this.sawActive = false; this.waitStart = -1 }
-  get done(): boolean { return this.i >= ROUTE.length }
+  get done(): boolean { return this.i >= this.route.length }
 }

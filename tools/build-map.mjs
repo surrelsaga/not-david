@@ -8,6 +8,7 @@
 //   <  guard looking left               >  guard looking right
 //   b  left-facing blink guard   t  left-facing talk guard   g  left-facing movement-only guard
 //   a  statue, neutral   s  statue, smile   x  statue, scream
+//   ?  optional stand exhibit  o  pick-up slot
 //   m  mummy             k  suit of armour
 //   U  empty display plinth   r  velvet rope
 //   c  checkpoint lantern on a divider column
@@ -50,6 +51,8 @@ function zone(c, r, dir) {
 rows.forEach((row, r) => [...row].forEach((ch, c) => {
   if (ch === 'S') add('spawn', c, r)
   else if (ch === 'E') add('exit', c, r)
+  else if (ch === '?') add('exhibitSlot', c, r)
+  else if (ch === 'o') add('pickupSlot', c, r)
   else if (ch === 'P') add('painting', c, r)
   else if (ch === 'C' || ch === 'c') add('checkpoint', c, r)
   else if (ch === '<' || ch === '>' || ch in CHECKS) {

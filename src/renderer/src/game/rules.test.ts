@@ -355,3 +355,67 @@ test('standing still on top of or at the edge of tutorial room 2 statue survives
     expect(s.over).toBeNull()
   }
 })
+
+test('the same hall seed reproduces exhibits, painting and pick-ups', () => {
+  expect(levelFromTiled(map, 1234)).toEqual(levelFromTiled(map, 1234))
+})
+
+test('different hall seeds change which optional stands appear', () => {
+  const positions = (seed: number) => levelFromTiled(map, seed).exhibits.map(({ x, y }) => [x, y])
+  expect(positions(1234)).not.toEqual(positions(5678))
+  expect(positions(1234)).toHaveLength(level.exhibits.length + 3)
+})
+
+test.each([1234, 1200, 9012])('seed %i has one real painting and two disposable fakes', (seed) => {
+  const hall = levelFromTiled(map, seed)
+  const s = newState(hall, () => 0.5)
+  expect(hall.fakes).toHaveLength(2)
+  expect(hall.fakes).not.toContainEqual(hall.painting)
+
+  for (const fake of hall.fakes!) {
+    expect(step(s, hall, { ...idle, ...fake }, 0.01)).toContain('fake')
+    expect(s.loot).toBe(false)
+    expect(step(s, hall, { ...idle, ...fake }, 0.01)).not.toContain('fake')
+  }
+  expect(step(s, hall, { ...idle, ...hall.painting! }, 0.01)).toContain('loot')
+  expect(s.loot).toBe(true)
+})
+
+test('one heart saves the thief in place and keeps the painting and lantern', () => {
+  const s = watching()
+  const checkpoint = s.checkpoint
+  const position = { ...idle, x: ex.x + 40, moving: true }
+  s.hearts = 1
+  s.loot = true
+  s.sus = 80
+  s.dry = 90
+  expect(step(s, level, position, 0.01, () => 0.5)).toContain('heartUsed')
+  expect(s).toMatchObject({ hearts: 0, catches: 1, loot: true, sus: 0, dry: 0, over: null })
+  expect(s.checkpoint).toBe(checkpoint)
+  expect(s.guards.every((guard) => guard.phase === 'away')).toBe(true)
+  expect(step(s, level, position, 0.01)).toEqual([])
+  expect(s.over).toBeNull()
+})
+
+test('invisibility skips movement, face validation and other checks under a watching guard', () => {
+  const s = watching(10)
+  s.invisibility = 4
+  const position = { ...idle, x: ex.x + 40, moving: true, blink: true, faceOk: false }
+  expect(step(s, level, position, 4)).toEqual([])
+  expect(s).toMatchObject({ invisibility: 0, paused: false, over: null, blinks: 0, sus: 0, dry: 0 })
+  step(s, level, { ...position, faceOk: true }, 0.01)
+  expect(s.over).toBe('caught')
+})
+
+test('a used pick-up stays gone after a lantern reset and returns in a fresh run', () => {
+  const hall = levelFromTiled(map, 1234)
+  const speed = hall.pickups!.find((pickup) => pickup.kind === 'speed')!
+  const position = { ...idle, ...speed }
+  const s = newState(hall, () => 0.5)
+  expect(step(s, hall, position, 0.01)).toContain('speed')
+  expect(s.speed).toBe(6)
+  respawn(s, hall)
+  expect(s.speed).toBe(0)
+  expect(step(s, hall, position, 0.01)).not.toContain('speed')
+  expect(step(newState(hall), hall, position, 0.01)).toContain('speed')
+})

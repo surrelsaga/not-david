@@ -1124,6 +1124,13 @@ export const SPRITES = {
   plaqueFaces: PLAQUE_FACES,
   portraitFrame: PORTRAIT_FRAME,
   goldenPainting: GOLDEN_PAINTING,
+  emptyPainting: {
+    ...GOLDEN_PAINTING,
+    frames: {
+      default: GOLDEN_PAINTING.frames.default.map((row, y) =>
+        y >= 4 && y <= 21 ? row.slice(0, 6) + '.'.repeat(20) + row.slice(26) : row)
+    }
+  },
   checkpoint: CHECKPOINT,
   ropePost: ROPE_POST,
   ropeSegment: ROPE_SEGMENT,

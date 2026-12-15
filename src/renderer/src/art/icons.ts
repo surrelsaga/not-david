@@ -56,6 +56,18 @@ export const ICONS = {
       '...ogo...', '...ogo...', '...ogo...', '...ogo...',
       '...ogo...', '...ooo...', '...ogo...', '...ooo...', '.........'
     ],
+    heart: [
+      '.........', '.oo...oo.', 'owro.ordo', 'orrdorddo',
+      'orrdddddo', '.orrrddo.', '..orddo..', '...odo...', '....o....'
+    ],
+    speed: [
+      '....oo...', '...ogo...', '..oggo...', '.ogggo...',
+      'ogggggoo.', '.oooggo..', '...ogo...', '..ogo....', '..oo.....'
+    ],
+    invisibility: [
+      '...ooo...', '..obwbo..', '.obwbbbo.', 'obwooobbo',
+      'obbo.obbo', 'obbbbbwbo', 'oboobobbo', '.o..o..o.', '.........'
+    ],
     devil: [
       '.r.....r.',
       '.rr...rr.',

@@ -8,7 +8,35 @@ export interface Exhibit extends Pt { kind: Kind; face?: Face } // y = floor the
 export const GUARD_CHECKS = ['blink', 'head', 'talk', 'face'] as const
 export type GuardCheck = typeof GUARD_CHECKS[number]
 export interface GuardDef extends Pt { facing: number; zone: Rect; checks?: GuardCheck[] }
-export interface Level { spawn: Pt; exit: Pt; painting?: Pt; checkpoints: Pt[]; exhibits: Exhibit[]; guards: GuardDef[]; shadows: Rect[] }
+export type PickupKind = 'heart' | 'speed' | 'invisibility'
+export interface Pickup extends Pt { kind: PickupKind }
+export interface Level {
+  spawn: Pt; exit: Pt; painting?: Pt; checkpoints: Pt[]; exhibits: Exhibit[]; guards: GuardDef[]; shadows: Rect[]
+  seed?: number; fakes?: Pt[]; pickups?: Pickup[]
+}
+
+export const PICKUP_TIME = { speed: 6, invisibility: 4 }
+export const SPEED_MULTIPLIER = 1.6
+
+export function seededRandom(seed: number): () => number {
+  return () => {
+    seed = (seed + 0x6d2b79f5) | 0
+    let value = Math.imul(seed ^ (seed >>> 15), seed | 1)
+    value ^= value + Math.imul(value ^ (value >>> 7), value | 61)
+    return ((value ^ (value >>> 14)) >>> 0) / 4294967296
+  }
+}
+
+function shuffled<T>(items: T[], rnd: () => number): T[] {
+  const result = [...items]
+  for (let i = result.length - 1; i > 0; i--) {
+    const j = Math.floor(rnd() * (i + 1))
+    const item = result[i]
+    result[i] = result[j]
+    result[j] = item
+  }
+  return result
+}
 
 export const TUNE = {
   away: [2.2, 4.2], warn: 1, watch: [2, 3.8], doubleTake: 2, grace: 0.3,
@@ -30,7 +58,7 @@ export interface Input extends Pt { // player feet position
   faceOk: boolean // validationCode === 0
 }
 
-export type Event = 'blink' | 'head' | 'talk' | 'wrongFace' | 'eyesOpen' | 'autoBlink' | 'doubleTake' | 'loot' | 'phew' | 'checkpoint'
+export type Event = 'blink' | 'head' | 'talk' | 'wrongFace' | 'eyesOpen' | 'autoBlink' | 'doubleTake' | 'loot' | 'phew' | 'checkpoint' | 'fake' | 'heartUsed' | PickupKind
 
 const rand = ([a, b]: number[], rnd: () => number): number => a + (b - a) * rnd()
 const newGuard = (rnd: () => number) => ({ phase: 'away' as Phase, phaseLeft: rand(TUNE.away, rnd) + rnd() * 2, watchT: 0, doubled: false })
@@ -38,6 +66,8 @@ export type Guard = ReturnType<typeof newGuard>
 
 export const newState = (level: Level, rnd = Math.random) => ({
   guards: level.guards.map(() => newGuard(rnd)),
+  seed: level.seed, openedFakes: new Set<Pt>(), usedPickups: new Set<Pickup>(),
+  hearts: 0, speed: 0, invisibility: 0,
   loot: false, sus: 0, dry: 0, peak: 0, blinks: 0, catches: 0, time: 0, paused: false,
   checkpoint: { ...level.spawn, loot: false },
   over: null as null | 'caught' | 'escaped', reason: ''
@@ -77,13 +107,15 @@ function tickGuard(g: Guard, dt: number, rnd: () => number): void {
 export function step(s: State, level: Level, inp: Input, dt: number, rnd = Math.random, tutorialFromX?: number): Event[] {
   const ev: Event[] = []
   if (s.over) return ev
-  const watcher = guardOver(s, level, inp)
+  const watcher = s.invisibility > 0 ? undefined : guardOver(s, level, inp)
   const lit = watcher?.g.phase === 'watch' ? watcher : undefined
   // Fairness: losing the face while lit pauses everything and never counts against you.
   s.paused = !!lit && !inp.faceOk
   if (s.paused) return ev
 
   s.time += dt
+  s.speed = Math.max(0, s.speed - dt)
+  s.invisibility = Math.max(0, s.invisibility - dt)
   if (inp.blink) s.dry = 0
   const wasWatching = s.guards.map((g) => g.phase === 'watch')
   s.guards.forEach((g) => tickGuard(g, dt, rnd))
@@ -118,7 +150,8 @@ export function step(s: State, level: Level, inp: Input, dt: number, rnd = Math.
       const why = ex ? MOVED_IN_LIGHT
         : checks.length === 0 ? 'You were seen.\nHide in the dark.'
         : 'You were seen.\nHide in the dark, or become a statue.'
-      return caught(s, why), ev
+      caught(s, level, why, ev, rnd)
+      return ev
     }
     const bump = (n: number, why: string, e: Event): void => { s.sus = Math.min(100, s.sus + n); s.reason = why; ev.push(e) }
     const mummy = ex.kind === 'mummy', armour = ex.kind === 'armour'
@@ -142,32 +175,71 @@ export function step(s: State, level: Level, inp: Input, dt: number, rnd = Math.
       s.dry = Math.max(0, s.dry - TUNE.dryRecoverPerSec * dt)
     }
     if (!g.doubled && s.sus >= TUNE.doubleTakeAt) { g.doubled = true; g.phaseLeft += TUNE.doubleTake; ev.push('doubleTake') }
-    if (s.sus >= 100) caught(s, s.reason)
+    if (s.sus >= 100) {
+      caught(s, level, s.reason, ev, rnd)
+      return ev
+    }
   } else {
     s.dry = Math.max(0, s.dry - TUNE.dryRecoverPerSec * dt)
     if (!watcher || watcher.g.phase === 'away') s.sus = Math.max(0, s.sus - TUNE.drainPerSec * dt)
   }
   s.peak = Math.max(s.peak, s.sus)
+
+  for (const fake of level.fakes ?? []) {
+    if (!s.openedFakes.has(fake) && near(fake, inp, 16, 48)) {
+      s.openedFakes.add(fake)
+      ev.push('fake')
+    }
+  }
+  for (const pickup of level.pickups ?? []) {
+    if (s.usedPickups.has(pickup) || !near(pickup, inp, 10, 14)) continue
+    if (pickup.kind === 'heart') {
+      if (s.hearts >= 1) continue
+      s.hearts++
+    } else {
+      s[pickup.kind] = PICKUP_TIME[pickup.kind]
+    }
+    s.usedPickups.add(pickup)
+    ev.push(pickup.kind)
+  }
   return ev
 }
 
-function caught(s: State, why: string): void { s.over = 'caught'; s.reason = why; s.catches++ }
+function resetGuards(s: State, level: Level, rnd: () => number): void {
+  Object.assign(s, { guards: level.guards.map(() => newGuard(rnd)), sus: 0, dry: 0, over: null, reason: '', paused: false })
+}
+
+function caught(s: State, level: Level, why: string, ev: Event[], rnd: () => number): void {
+  s.catches++
+  s.peak = Math.max(s.peak, s.sus)
+  s.reason = why
+  if (s.hearts > 0) {
+    s.hearts--
+    resetGuards(s, level, rnd)
+    s.reason = why
+    ev.push('heartUsed')
+  } else {
+    s.over = 'caught'
+  }
+}
 
 /** Back to the last checkpoint after being caught: fresh guards, calm meters. */
 export function respawn(s: State, level: Level, rnd = Math.random): Pt {
-  Object.assign(s, { guards: level.guards.map(() => newGuard(rnd)), loot: s.checkpoint.loot, sus: 0, dry: 0, over: null, reason: '', paused: false })
+  resetGuards(s, level, rnd)
+  s.loot = s.checkpoint.loot
+  s.speed = s.invisibility = 0
   return s.checkpoint
 }
 
 /** Read a Level from the Tiled JSON written by tools/build-map.mjs (or edited in Tiled). */
-export function levelFromTiled(map: { layers: { name: string; objects?: TiledObject[] }[] }): Level {
+export function levelFromTiled(map: { layers: { name: string; objects?: TiledObject[] }[] }, seed?: number): Level {
   const objs = map.layers.find((l) => l.name === 'objects')!.objects!
   const prop = (o: TiledObject, k: string) => o.properties?.find((p) => p.name === k)?.value as never
   const pt = (o: TiledObject): Pt => ({ x: o.x, y: o.y })
   const one = (t: string) => pt(objs.find((o) => o.type === t)!)
-  const painting = objs.find((o) => o.type === 'painting')
-  return {
-    spawn: one('spawn'), exit: one('exit'), painting: painting && pt(painting),
+  const spots = objs.filter((o) => o.type === 'painting').map(pt)
+  const level: Level = {
+    spawn: one('spawn'), exit: one('exit'), painting: spots[0],
     checkpoints: objs.filter((o) => o.type === 'checkpoint').map(pt),
     shadows: objs.filter((o) => o.type === 'shadow').map((o) => ({ x: o.x, y: o.y, w: o.width!, h: o.height! })),
     exhibits: objs.filter((o) => o.type === 'exhibit').map((o) => ({ ...pt(o), kind: prop(o, 'kind'), face: prop(o, 'face') })),
@@ -179,5 +251,43 @@ export function levelFromTiled(map: { layers: { name: string; objects?: TiledObj
       }
     })
   }
+  if (seed === undefined) return level
+
+  const rnd = seededRandom(seed)
+  const faces: Face[] = ['neutral', 'happy', 'surprise']
+  const face = () => faces[Math.floor(rnd() * faces.length)]
+  const optional = objs.filter((o) => o.type === 'exhibitSlot').map(pt)
+  const stands = level.exhibits.filter((e) => e.kind !== 'portrait').concat(
+    shuffled(optional, rnd).slice(0, Math.ceil(optional.length / 2)).map((p) => ({ ...p, kind: 'statue' }))
+  )
+  const floors = new Map<number, Exhibit[]>()
+  for (const stand of stands) {
+    // Use the guard's zone bottom so stands on raised platforms count on the same floor.
+    const zone = level.guards.find((g) => inRect(g.zone, stand))?.zone
+    const floor = zone ? zone.y + zone.h : stand.y
+    const exhibits = floors.get(floor) ?? []
+    exhibits.push({ ...stand, kind: 'statue', face: face() })
+    floors.set(floor, exhibits)
+  }
+  for (const exhibits of floors.values()) {
+    const candidates = shuffled(exhibits, rnd)
+    const special: Kind[] = ['mummy', 'armour']
+    for (const [i, kind] of special.entries()) {
+      if (i < Math.floor(exhibits.length / 2) && rnd() < 0.65) {
+        candidates[i].kind = kind
+        delete candidates[i].face
+      }
+    }
+  }
+
+  const [painting, ...fakes] = shuffled(spots, rnd)
+  const pickupSlots = objs.filter((o) => o.type === 'pickupSlot').map(pt)
+  const kinds: PickupKind[] = ['heart', 'speed', 'invisibility']
+  const count = kinds.length + Math.floor(rnd() * 2)
+  const pickups = shuffled(pickupSlots, rnd).slice(0, count).map((p, i) => ({
+    ...p, kind: kinds[i] ?? kinds[Math.floor(rnd() * kinds.length)]
+  }))
+  const portraits: Exhibit[] = level.exhibits.filter((e) => e.kind === 'portrait').map((e) => ({ ...e, face: face() }))
+  return { ...level, seed, painting, fakes, pickups, exhibits: portraits.concat([...floors.values()].flat()) }
 }
 interface TiledObject { type: string; x: number; y: number; width?: number; height?: number; properties?: { name: string; value: unknown }[] }
