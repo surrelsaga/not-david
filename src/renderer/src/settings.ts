@@ -7,6 +7,8 @@ import { menuRows, onMenuKey } from './menu'
 import { uiText } from './title'
 import { fliesEnabled, toggleFlies } from './distraction-view'
 import { setTutorialDone } from './tutorial-progress'
+import { endFaceSession } from './face/session'
+import { startSignals } from './signals'
 import { faceChoiceLabel, shareFaceKey } from './multiplayer'
 
 export class Settings extends Phaser.Scene {
@@ -18,7 +20,7 @@ export class Settings extends Phaser.Scene {
     const heist = from === 'Heist' ? this.scene.get('Heist') as Heist : undefined
     const inMatch = !!heist?.match
     this.add.rectangle(0, 0, W, H, PAL.night0, 0.67).setOrigin(0)
-    drawMuseumFrame(this.add.graphics(), 95, 43, 290, inMatch ? 185 : 204)
+    drawMuseumFrame(this.add.graphics(), 95, 43, 290, 204)
     this.add.text(115, 54, 'Settings', uiText(6, PAL.gold3))
 
     let replay = false
@@ -32,6 +34,7 @@ export class Settings extends Phaser.Scene {
         const returnToMultiplayer = heist?.returnToMultiplayer || heist?.isMpTutorial
         this.scene.stop('Hud')
         this.scene.stop('Heist')
+        if (heist?.isMpTutorial) startSignals(() => endFaceSession(this.game))
         this.scene.start('Heist', { map: 'tutorial', returnToMultiplayer })
         return
       }

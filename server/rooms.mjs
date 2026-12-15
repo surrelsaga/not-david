@@ -4,10 +4,9 @@ import { WebSocket, WebSocketServer } from 'ws'
 import { MAX_MESSAGE_BYTES, MAX_PLAYERS, MIN_MATCH_SECONDS, ROOM_LETTERS, parseClientMessage } from '../src/shared/protocol.mts'
 
 import { canAfford, coinInReach, DISTRACTION_PRICES } from '../src/shared/distractions.mts'
+import { checkpointInReach, exitInReach, levelFromTiled, paintingInReach } from '../src/shared/heist-rules.mts'
 import hall from '../src/renderer/src/maps/grand-hall.json' with { type: 'json' }
 
-const coins = hall.layers.find(({ name }) => name === 'objects').objects
-  .filter(({ type, properties }) => type === 'pickupSlot' && properties.some(({ value }) => value === 'coin'))
 const STATE_FRESH_MS = 400
 
 const ROOM_IDLE_MS = 10 * 60_000
@@ -150,8 +149,17 @@ export function createRoomServer({
             return error('Wait for at least two ready players.')
           }
           const start = { type: 'start', seed: randomInt(1000, 100_000), startAt: serverTime() + startDelayMs }
-          room.match = { startAt: start.startAt, alarmCount: 0, standings: room.members.map(({ id }) => ({ id })) }
-          for (const member of room.members) {
+          const level = levelFromTiled(hall, start.seed, 0)
+          room.match = {
+            startAt: start.startAt, alarmCount: 0, standings: room.members.map(({ id }) => ({ id })),
+            painting: level.painting, checkpoints: level.checkpoints,
+            coins: level.pickups.filter(({ kind }) => kind === 'coin'),
+            heart: level.pickups.find(({ kind }) => kind === 'heart')
+          }
+          for (const [index, member] of room.members.entries()) {
+            member.exit = level.entrances[index]
+            member.hasLoot = member.checkpointLoot = false
+            member.hasHeart = member.usedHeart = false
             member.bank = 0
             member.collected = new Set()
             member.state = undefined
@@ -205,25 +213,44 @@ export function createRoomServer({
             for (const member of room.members) member.ready = false
             broadcastLobby(room)
           } else if (standing.escapedAt === undefined && message.type === 'state') {
+            const state = message.state
+            const { painting, checkpoints, coins, heart } = room.match
             const before = player.bank
-            if (!message.state.caught) coins.forEach((coin, index) => {
-              if (player.collected.has(index) || !coinInReach(coin, message.state)) return
-              player.collected.add(index)
-              player.bank++
-            })
+            if (!state.caught) {
+              if (painting && paintingInReach(painting, state)) player.hasLoot = true
+              if (heart && !player.usedHeart && coinInReach(heart, state)) {
+                player.hasHeart = player.usedHeart = true
+              }
+              coins.forEach((coin, index) => {
+                if (player.collected.has(index) || !coinInReach(coin, state)) return
+                player.collected.add(index)
+                player.bank++
+              })
+            }
+            // The client saves the checkpoint before the guard can catch it on that tick.
+            if ((!state.caught || !player.state?.caught) && checkpoints.some((point) => checkpointInReach(point, state))) {
+              player.checkpointLoot = player.hasLoot
+            }
+            if (state.caught) player.hasLoot = player.checkpointLoot
             if (player.bank !== before) send(socket, { type: 'coins', coins: player.bank })
-            player.state = { ...message.state, coins: player.bank }
+            player.state = { ...state, loot: player.hasLoot, coins: player.bank }
             player.stateAt = now
             broadcast(room, { type: 'state', playerId: player.id, state: player.state }, player)
           } else if (standing.escapedAt === undefined && message.type === 'caught') {
-            if (player.state) player.state = { ...player.state, freeze: undefined, caught: true }
+            const savedByHeart = player.hasHeart && !player.state?.caught
+            player.hasHeart = false
+            if (!savedByHeart) player.hasLoot = player.checkpointLoot
+            if (player.state) {
+              player.state = { ...player.state, loot: player.hasLoot, freeze: undefined, caught: !savedByHeart }
+            }
             if (at - player.lastCaughtAt >= caughtCooldownMs && room.match.alarmCount < maxAlarms) {
               player.lastCaughtAt = at
               room.match.alarmCount++
               broadcast(room, { type: 'caught', playerId: player.id, at })
             }
           } else if (standing.escapedAt === undefined && message.type === 'escaped') {
-            if (!player.state?.loot || at - room.match.startAt < minimumEscapeMs) {
+            if (!player.hasLoot || !player.state || player.state.caught ||
+                !exitInReach(player.exit, player.state) || at - room.match.startAt < minimumEscapeMs) {
               return send(socket, { type: 'escape-rejected', message: 'Bring the painting to your exit after 20 seconds.' })
             }
             standing.escapedAt = at

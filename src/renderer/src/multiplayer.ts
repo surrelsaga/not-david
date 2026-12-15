@@ -4,6 +4,7 @@ import { FONT } from './art/font'
 import { hex, PAL } from './art/palette'
 import { endFaceSession } from './face/session'
 import { canSendFace, localFaceTile } from './face/texture'
+import { matchAlarmReadyAt } from './game/rules'
 import { menuRows, onMenuKey } from './menu'
 import { W, H, SCALE } from './scenes'
 import { startSignals } from './signals'
@@ -109,7 +110,7 @@ export class Match {
       }
       case 'caught': {
         const time = (message.at - this.start.startAt) / 1000
-        this.alarms.push(time)
+        this.alarms.push(matchAlarmReadyAt(time, this.seconds))
         this.caughtAt.set(message.playerId, time)
         this.stateReceivedAt.delete(message.playerId)
         break

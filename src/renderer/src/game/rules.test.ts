@@ -2,7 +2,7 @@ import { expect, test } from 'vitest'
 import { distractionDuringFreeze, DISTRACTIONS } from '../../../shared/distractions.mjs'
 import tutorialMap from '../maps/tutorial.json'
 import map from '../maps/grand-hall.json'
-import { exhibitAt, inRect, LESSON_AWAY, guardOver, levelFromTiled, matchGuard, newState, respawn, step, syncMatchGuards, topFace, TUNE, type Input, type State } from './rules'
+import { exhibitAt, inRect, LESSON_AWAY, guardOver, levelFromTiled, matchAlarmReadyAt, matchGuard, newState, respawn, step, syncMatchGuards, topFace, TUNE, type Input, type State } from './rules'
 
 const level = levelFromTiled(map)
 const ex = level.exhibits.find((e) => e.y === level.spawn.y && e.face)! // first face exhibit on floor 1
@@ -82,7 +82,7 @@ test('a match heart and lantern respawn each protect the thief for two seconds',
 })
 
 test('server alarm timestamps extend the next watch for every guard equally', () => {
-  const seed = 1234, alarms = [1, 1.5]
+  const seed = 1234, alarms = [1, 1.5].map((at) => matchAlarmReadyAt(at, at))
   const aLevel = levelFromTiled(map, seed, 0), bLevel = levelFromTiled(map, seed, 3)
   const a = newState(aLevel), b = newState(bLevel)
   for (let i = 0; i < aLevel.guards.length; i++) {
@@ -91,7 +91,7 @@ test('server alarm timestamps extend the next watch for every guard equally', ()
     const base = matchGuard(seed, i, t, [])
     expect(matchGuard(seed, i, t, alarms).phaseLeft - base.phaseLeft).toBeCloseTo(TUNE.doubleTake * 2)
     expect(matchGuard(seed, i, t, [t + 0.1])).toEqual(base)
-    expect(matchGuard(seed, i, t, [t - 0.8])).toEqual(base)
+    expect(matchGuard(seed, i, t, [matchAlarmReadyAt(t - 0.8, t - 0.8)])).toEqual(base)
     const after = t + base.phaseLeft + 0.1
     syncMatchGuards(a, aLevel, after, alarms)
     syncMatchGuards(b, bLevel, after, [...alarms])
@@ -99,6 +99,25 @@ test('server alarm timestamps extend the next watch for every guard equally', ()
     expect(a.guards[i].phase).toBe('watch')
     expect(matchGuard(seed, i, after, []).phase).toBe('away')
   }
+})
+
+test('an alarm arriving more than three seconds late extends the next unstarted watch', () => {
+  const seed = 1234, index = 0
+  let time = 0
+  while (matchGuard(seed, index, time, []).phase !== 'watch') time += 0.01
+  const first = matchGuard(seed, index, time, [])
+  const receivedAt = time + first.phaseLeft + 0.1
+  const caughtAt = first.watchStart! - 1.1
+  expect(receivedAt - caughtAt).toBeGreaterThan(3)
+  expect(matchGuard(seed, index, receivedAt, [])).toMatchObject({ phase: 'away' })
+  const alarms = [matchAlarmReadyAt(caughtAt, receivedAt)]
+  expect(matchGuard(seed, index, receivedAt, alarms)).toEqual(matchGuard(seed, index, receivedAt, []))
+  expect(matchGuard(seed, index, time, alarms)).toEqual(first)
+
+  time = receivedAt
+  while (matchGuard(seed, index, time, []).phase !== 'watch') time += 0.01
+  const next = matchGuard(seed, index, time, [])
+  expect(matchGuard(seed, index, time, alarms)).toEqual({ ...next, phaseLeft: next.phaseLeft + TUNE.doubleTake })
 })
 
 test('four thieves have distinct exits, shared layouts and personal pickups', () => {

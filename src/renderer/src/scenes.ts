@@ -9,7 +9,7 @@ import { blinkIconAt, type Icon } from './art/icons'
 import { hex, PAL as C } from './art/palette'
 import { drawMuseumPanel } from './art/panel'
 import { GOLDEN_PAINTING, GUARD, PLINTH, PORTRAIT_FRAME, SPECIAL_EXHIBITS } from './art/sprites'
-import { GUARD_CHECKS, LESSON_AWAY, MOVED_IN_LIGHT, SPEED_MULTIPLIER, TUNE, exhibitAt, guardOver, inRect, levelFromTiled, matchGuard, newState, respawn, step, syncMatchGuards, topFace, type Event, type Exhibit, type GuardCheck, type Level, type Pt, type State } from './game/rules'
+import { GUARD_CHECKS, LESSON_AWAY, MOVED_IN_LIGHT, SPEED_MULTIPLIER, TUNE, exhibitAt, guardOver, inRect, levelFromTiled, matchGuard, newState, respawn, step, syncMatchGuards, topFace, type Event, type Exhibit, type GuardCheck, type GuardDef, type Level, type Pt, type State } from './game/rules'
 import { signals, usingCamera } from './signals'
 import { validationMessage } from './signals/messages'
 import { clearCaughtFaces, clearRemoteFaces, latestFaceTexture, receiveFace, snapshotFace, updateFace, wallKey, wallTexture, type CaughtFace } from './face/texture'
@@ -109,6 +109,7 @@ export class Heist extends Phaser.Scene {
   private lessonIncoming?: IncomingDistraction
   private freeze?: number
   private freezeSerial = 0
+  private freezeWatch?: { guard: GuardDef; watchT: number; start?: number }
   distractionCrown: Pt = { x: 0, y: 0 }
   get facing(): number { return this.direction }
   private peers = new Map<string, { thief: ReturnType<typeof addThief>; tag: Phaser.GameObjects.Text; caught: boolean }>()
@@ -200,6 +201,7 @@ export class Heist extends Phaser.Scene {
     this.s = newState(level)
     this.freeze = undefined
     this.freezeSerial = 0
+    this.freezeWatch = undefined
     this.lesson = 'coins'
     this.lessonIncoming = undefined
     if (this.isMpTutorial) {
@@ -436,9 +438,9 @@ export class Heist extends Phaser.Scene {
       talkStarted: talking && !this.last.talking,
       face: topFace(signals.expression),
       canEscape: !this.isMpTutorial && (!match || time >= MIN_MATCH_SECONDS),
-      faceOk: this.isMpTutorial || ((!match || signals.ready) && signals.validationCode === 0)
+      faceOk: this.isMpTutorial || (signals.ready && signals.validationCode === 0)
     }, rulesDelta, this.isTutorial ? tutorialRandom : undefined, this.isTutorial ? previousX : undefined)
-    if (this.s.catches !== priorCatches) match?.send({ type: 'caught' })
+    const gotCaught = this.s.catches !== priorCatches
     this.last = { blinks: signals.blinkCount, head, talking }
     const sounds = new Map<string, number>()
     if (this.isTutorial && !this.s.over) {
@@ -517,7 +519,10 @@ export class Heist extends Phaser.Scene {
     }
     if (source >= 0) this.queueStep(sounds, 'guardStep', this.guardStep, 650, 0.24 * (1 - nearest / 320))
     this.updateMpLesson(posing, events)
-    this.drawActors(dir, moving, events.includes('coin'))
+    const relayImmediately = gotCaught || events.some((event) =>
+      event === 'coin' || event === 'loot' || event === 'checkpoint' || event === 'heart')
+    this.drawActors(dir, moving, relayImmediately)
+    if (gotCaught) match?.send({ type: 'caught' })
     const zoom = SCALE * (over?.g.phase === 'watch' ? (this.isTutorial ? 1.34 : 1.8) : over?.g.phase === 'warn' ? 1.25 : 1)
     const cam = this.cameras.main
     cam.setZoom(cam.zoom + (zoom - cam.zoom) * Math.min(1, deltaMs / 200))
@@ -834,7 +839,7 @@ export class Heist extends Phaser.Scene {
     }))
   }
 
-  private drawActors(dir: number, moving = false, pickedCoin = false): void {
+  private drawActors(dir: number, moving = false, relayImmediately = false): void {
     const { s, level } = this
     const body = this.player.body as Phaser.Physics.Arcade.Body
     const blinkTexture = artKey('icon', blinkIconAt(this.time.now))
@@ -915,12 +920,19 @@ export class Heist extends Phaser.Scene {
       : !body.blocked.down || body.velocity.y < 0 ? 'jump'
       : dir ? 'walk' : 'idle'
     const lastFreeze = this.freeze
-    if (disguise && phase === 'watch' && !s.over) this.freeze ??= ++this.freezeSerial
-    else this.freeze = undefined
+    if (disguise && room?.g.phase === 'watch' && !s.over) {
+      const { watchT, watchStart } = room.g
+      if (this.freezeWatch?.guard !== room.def || watchT < this.freezeWatch.watchT ||
+          watchStart !== this.freezeWatch.start) this.freeze = ++this.freezeSerial
+      this.freezeWatch = { guard: room.def, watchT, start: watchStart }
+    } else {
+      this.freeze = undefined
+      this.freezeWatch = undefined
+    }
     this.match?.sendState({
       x: feet.x, y: feet.y, facing: this.direction < 0 ? -1 : 1, anim, frozen: !!disguise,
       suspicion: Math.round(s.sus), loot: s.loot, caught: s.over === 'caught', coins: this.shopCoins, freeze: this.freeze
-    }, pickedCoin || lastFreeze !== this.freeze || s.over === 'escaped')
+    }, relayImmediately || lastFreeze !== this.freeze || s.over === 'escaped')
     this.thief.body.setFlipX(this.direction < 0).play(animKey(look ?? 'thief', anim), true)
     this.thief.painting.setVisible(s.loot && !look).setX(this.direction * (this.climbing ? -4 : 4)).setY(anim === 'jump' ? -9 : -10)
     this.thief.container.setPosition(x, y).setVisible(!specialDisguise).setAlpha(s.invisibility > 0 ? 0.42 : 1)

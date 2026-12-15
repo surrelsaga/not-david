@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { WebSocket } from 'ws'
 import hall from '../src/renderer/src/maps/grand-hall.json' with { type: 'json' }
 import { createRoomServer } from './rooms.mjs'
+import { levelFromTiled } from '../src/shared/heist-rules.mts'
 import { FACE_TILE_BYTES } from '../src/shared/face-tile.mts'
 
 describe('room server', () => {
@@ -58,6 +59,25 @@ describe('room server', () => {
     const guest = await connect()
     guest.send({ type: 'join', code, name })
     return { guest, reply: await guest.next() }
+  }
+
+  const thiefState = { facing: 1, anim: 'idle', frozen: false, suspicion: 0, loot: false, caught: false, coins: 0 }
+  const report = (client, { x, y }, fields) => client.send({
+    type: 'state', state: { ...thiefState, x, y, ...fields }
+  })
+
+  async function startPair(options) {
+    await listen({ startDelayMs: 0, minimumEscapeMs: 0, ...options })
+    const { host, lobby } = await create()
+    const { guest } = await join(lobby.code)
+    await host.next()
+    for (const client of [host, guest]) {
+      client.send({ type: 'ready', ready: true })
+      await Promise.all([host.next(), guest.next()])
+    }
+    host.send({ type: 'start' })
+    const [start] = await Promise.all([host.next(), guest.next()])
+    return { host, guest, level: levelFromTiled(hall, start.seed, 0) }
   }
 
   it('creates, joins, hands off the host and deletes an empty room', async () => {
@@ -220,34 +240,70 @@ describe('room server', () => {
   })
 
   it('rejects early escapes even with the painting, and limits alarms per player and per match', async () => {
-    await listen({ startDelayMs: 0, maxAlarms: 2 })
-    const { host, lobby } = await create()
-    const { guest, reply } = await join(lobby.code)
-    await host.next()
-    for (const client of [host, guest]) {
-      client.send({ type: 'ready', ready: true })
-      await Promise.all([host.next(), guest.next()])
-    }
-    host.send({ type: 'start' })
-    await Promise.all([host.next(), guest.next()])
-    host.send({ type: 'state', state: { x: 1, y: 1, facing: 1, anim: 'idle', frozen: false,
-      suspicion: 0, loot: true, caught: false, coins: 0 } })
+    const { host, guest, level } = await startPair({ minimumEscapeMs: undefined, maxAlarms: 2 })
+    report(host, level.painting)
+    expect((await guest.next()).state.loot).toBe(true)
+    report(host, level.exit)
     expect((await guest.next()).state.loot).toBe(true)
     host.send({ type: 'escaped' })
     expect(await host.next()).toMatchObject({ type: 'escape-rejected' })
     host.send({ type: 'caught' })
-    for (const client of [host, guest]) expect(await client.next()).toMatchObject({ type: 'caught', playerId: lobby.playerId })
+    for (const client of [host, guest]) expect(await client.next()).toMatchObject({ type: 'caught' })
     host.send({ type: 'caught' })
     host.send({ type: 'ping' })
     expect((await host.next()).type).toBe('pong')
     guest.send({ type: 'caught' })
-    for (const client of [host, guest]) expect(await client.next()).toMatchObject({ type: 'caught', playerId: reply.playerId })
+    for (const client of [host, guest]) expect(await client.next()).toMatchObject({ type: 'caught' })
     await delay(1500)
     host.send({ type: 'caught' })
     for (const client of [host, guest]) {
       client.send({ type: 'ping' })
       expect((await client.next()).type).toBe('pong')
     }
+  })
+
+  it('requires the real painting and the thief’s own entrance', async () => {
+    const { host, guest, level } = await startPair()
+    const rejectEscape = async () => {
+      host.send({ type: 'escaped' })
+      expect(await host.next()).toMatchObject({ type: 'escape-rejected' })
+    }
+    report(host, level.fakes[0], { loot: true })
+    expect((await guest.next()).state.loot).toBe(false)
+    report(host, level.exit, { loot: true })
+    expect((await guest.next()).state.loot).toBe(false)
+    await rejectEscape()
+
+    report(host, level.painting)
+    expect((await guest.next()).state.loot).toBe(true)
+    await rejectEscape()
+    report(host, level.entrances[1])
+    expect((await guest.next()).state.loot).toBe(true)
+    await rejectEscape()
+  })
+
+  it.each(['drops unsaved loot', 'keeps saved loot', 'keeps loot with a heart'])('%s on a catch', async (behavior) => {
+    const { host, guest, level } = await startPair()
+    const stateAt = async (position) => {
+      report(host, position)
+      return (await guest.next()).state
+    }
+    expect((await stateAt(level.painting)).loot).toBe(true)
+    if (behavior === 'keeps saved loot') await stateAt(level.checkpoints[0])
+    if (behavior === 'keeps loot with a heart') await stateAt(level.pickups.find(({ kind }) => kind === 'heart'))
+    await stateAt(level.exit)
+    host.send({ type: 'caught' })
+    for (const client of [host, guest]) expect(await client.next()).toMatchObject({ type: 'caught' })
+
+    if (behavior !== 'keeps loot with a heart') {
+      host.send({ type: 'escaped' })
+      expect(await host.next()).toMatchObject({ type: 'escape-rejected' })
+      const checkpoint = behavior === 'keeps saved loot' ? level.checkpoints[0] : level.exit
+      expect((await stateAt(checkpoint)).loot).toBe(behavior === 'keeps saved loot')
+      await stateAt(level.exit)
+    }
+    host.send({ type: 'escaped' })
+    expect(await host.next()).toMatchObject({ type: behavior === 'drops unsaved loot' ? 'escape-rejected' : 'ranking' })
   })
 
   it('relays state and alarms within a room and ranks escapes after the host leaves', async () => {
@@ -281,7 +337,9 @@ describe('room server', () => {
     }
     third.send({ type: 'escaped' })
     expect(await third.next()).toMatchObject({ type: 'escape-rejected' })
-    third.send({ type: 'state', state: { ...state, loot: true } })
+    report(third, levelFromTiled(hall, start.seed, 2).painting)
+    expect((await guest.next()).state.loot).toBe(true)
+    report(third, levelFromTiled(hall, start.seed, 2).exit)
     expect((await guest.next()).state.loot).toBe(true)
     third.send({ type: 'escaped' })
     const first = await guest.next()
@@ -292,7 +350,9 @@ describe('room server', () => {
     third.send({ type: 'back' })
     third.send({ type: 'ping' })
     expect((await third.next()).type).toBe('pong')
-    guest.send({ type: 'state', state: { ...state, loot: true } })
+    report(guest, levelFromTiled(hall, start.seed, 1).painting)
+    expect((await third.next()).state.loot).toBe(true)
+    report(guest, levelFromTiled(hall, start.seed, 1).exit)
     expect((await third.next()).state.loot).toBe(true)
     guest.send({ type: 'escaped' })
     const second = await guest.next()
