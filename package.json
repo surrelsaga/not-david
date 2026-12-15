@@ -10,11 +10,13 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "probe": "PROBE=1 electron-vite dev",
-    "map": "node tools/build-map.mjs && node tools/build-map.mjs maps/tutorial.txt src/renderer/src/maps/tutorial.json"
+    "map": "node tools/build-map.mjs && node tools/build-map.mjs maps/tutorial.txt src/renderer/src/maps/tutorial.json",
+    "server": "node server/index.mjs"
   },
   "dependencies": {
     "@smartspectra/node-sdk": "^3.5.0",
-    "phaser": "^3.90.0"
+    "phaser": "^3.90.0",
+    "ws": "^8.23.2"
   },
   "devDependencies": {
     "electron": "^45.7.0",

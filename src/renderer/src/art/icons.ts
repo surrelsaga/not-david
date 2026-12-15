@@ -56,6 +56,10 @@ export const ICONS = {
       '...ogo...', '...ogo...', '...ogo...', '...ogo...',
       '...ogo...', '...ooo...', '...ogo...', '...ooo...', '.........'
     ],
+    helmet: [ // armour sign: a knight's helm, visor down
+      '..ooooo..', '.owwwwwo.', 'owwwwwwwo', 'ooooooooo',
+      'owwowowwo', 'owwwwwwwo', '.owwbwwo.', '..ooooo..', '.........'
+    ],
     heart: [
       '.........', '.oo...oo.', 'owro.ordo', 'orrdorddo',
       'orrdddddo', '.orrrddo.', '..orddo..', '...odo...', '....o....'

@@ -1,0 +1,254 @@
+import Phaser from 'phaser'
+import { drawMuseumPanel } from './art/panel'
+import { FONT } from './art/font'
+import { hex, PAL } from './art/palette'
+import { endFaceSession } from './face/session'
+import { menuRows, onMenuKey } from './menu'
+import { W, H, SCALE } from './scenes'
+import { startSignals } from './signals'
+import { randomThiefName } from './thief-name'
+import { uiText } from './title'
+import {
+  isRoomCode, isThiefName, MAX_NAME_LENGTH, MAX_PLAYERS, ROOM_LETTERS,
+  type ClientMessage, type Lobby, type ServerMessage, type Start
+} from '../../shared/protocol.mjs'
+
+const serverUrl = import.meta.env.RENDERER_VITE_SERVER_URL || 'ws://localhost:8787'
+const unreachable = "Can't reach the server. Try again."
+const nonCodeLetter = new RegExp('[^' + ROOM_LETTERS + ']', 'g')
+
+export class Multiplayer extends Phaser.Scene {
+  private socket?: WebSocket
+  private lobby?: Lobby
+  private match?: Start
+  private deadline = 0
+  private clockOffset = 0
+  private timer?: Phaser.Time.TimerEvent
+  private countdown?: Phaser.GameObjects.Text
+  private menu!: ReturnType<typeof menuRows>
+  private nameInput?: HTMLInputElement
+  private codeInput?: HTMLInputElement
+  private name = ''
+  private code = ''
+  private roomName = ''
+  private status = ''
+  private statusView?: Phaser.GameObjects.Text
+
+  constructor() { super('Multiplayer') }
+
+  create(): void {
+    this.lobby = undefined
+    this.match = undefined
+    this.code = ''
+    this.name = ''
+    this.status = ''
+    this.cameras.main.setOrigin(0).setZoom(SCALE)
+    this.draw()
+    onMenuKey(this, (key) => {
+      const focused = document.activeElement
+      if (focused === this.nameInput || focused === this.codeInput) {
+        if (key === 'escape') (focused as HTMLInputElement).blur()
+        if (key === 'enter') {
+          (focused as HTMLInputElement).blur()
+          if (focused === this.codeInput) this.connect('join')
+          else this.menu.select(0)
+        }
+        return
+      }
+      if (key === 'escape') this.back()
+      if (this.match) return
+      if (key === 'arrowup' || key === 'w') this.menu.move(-1)
+      if (key === 'arrowdown' || key === 's') this.menu.move(1)
+      if (key === 'enter' || key === ' ') this.menu.activate()
+    })
+    this.events.once('shutdown', () => this.close())
+  }
+
+  update(): void {
+    if (!this.match) return
+    const seconds = Math.ceil((this.deadline - performance.now()) / 1000)
+    if (seconds > 0) {
+      this.countdown?.setText(String(seconds))
+      return
+    }
+    const { seed, startAt } = this.match
+    this.match = undefined
+    this.registry.set('thief', this.roomName)
+    startSignals(() => endFaceSession(this.game))
+    // M9b: hand the live room socket and server clock to the shared match here.
+    this.scene.start('Heist', { map: 'hall', seed, startAt })
+  }
+
+  private draw(): void {
+    const selected = this.menu?.selected ?? 0
+    for (const child of [...this.children.getChildren()]) child.destroy()
+    this.nameInput = undefined
+    this.codeInput = undefined
+    drawMuseumPanel(this.add.graphics(), W, H, 65, 11, 350, 248)
+    this.add.text(W / 2, 30, 'Multiplayer', uiText(6, PAL.gold3)).setOrigin(0.5)
+    if (this.match) {
+      this.add.text(W / 2, 95, 'The heist starts in', uiText(4)).setOrigin(0.5)
+      this.countdown = this.add.text(W / 2, 151, '', uiText(12, PAL.gold3)).setOrigin(0.5)
+      this.menu = menuRows(this, 124, 216, 232, 22, [
+        { label: 'Leave', tag: 'Esc', action: () => this.back() }
+      ], uiText(3))
+    } else if (this.lobby) {
+      const { code, playerId, players } = this.lobby
+      const me = players.find((player) => player.id === playerId)!
+      const canStart = players.length >= 2 && players.every((player) => player.ready)
+      this.add.text(W / 2, 60, 'Share this code', uiText(3, PAL.marble3)).setOrigin(0.5)
+      this.add.text(W / 2, 83, code, uiText(7, PAL.gold3)).setOrigin(0.5)
+      for (let i = 0; i < MAX_PLAYERS; i++) {
+        const player = players[i]
+        const y = 111 + i * 17
+        this.add.rectangle(96, y, 288, 15, PAL.night2).setOrigin(0, 0.5)
+        const name = this.add.text(104, y, player?.name ?? 'Open spot',
+          uiText(3, player ? PAL.marble4 : PAL.marble2)).setOrigin(0, 0.5)
+        if (name.width > 156) name.setScale(156 / name.width)
+        if (player?.host) this.add.text(269, y, 'Host', uiText(3, PAL.gold3)).setOrigin(0, 0.5)
+        if (player) this.add.text(375, y, player.ready ? 'Ready' : 'Not ready',
+          uiText(3, player.ready ? PAL.gold3 : PAL.marble2)).setOrigin(1, 0.5)
+      }
+      const rows = [
+        { label: me.ready ? 'Cancel ready' : 'Ready', action: () => this.send({ type: 'ready', ready: !me.ready }) },
+        ...(me.host ? [{ label: 'Start', action: canStart ? () => this.send({ type: 'start' }) : undefined }] : []),
+        { label: 'Leave', tag: 'Esc', action: () => this.back() }
+      ]
+      this.menu = menuRows(this, 96, 183, 288, 19, rows, uiText(3))
+      if (rows[selected]?.action) this.menu.select(selected, false)
+    } else {
+      const scanName = this.registry.get('thief') as string | undefined
+      if (scanName && isThiefName(scanName)) {
+        this.add.text(110, 73, 'Thief: ' + scanName, uiText(3)).setOrigin(0, 0.5)
+      } else {
+        this.nameInput = this.field('Thief name', 73, MAX_NAME_LENGTH, this.name, 'Random name')
+        this.nameInput.addEventListener('input', () => { this.name = this.nameInput!.value })
+      }
+      this.codeInput = this.field('Room code', 105, 4, this.code, '4 letters')
+      this.codeInput.addEventListener('input', () => {
+        this.code = this.codeInput!.value.toUpperCase().replace(nonCodeLetter, '').slice(0, 4)
+        this.codeInput!.value = this.code
+      })
+      this.menu = menuRows(this, 108, 141, 264, 23, [
+        { label: 'Create room', action: () => this.connect('create') },
+        { label: 'Join room', action: () => this.connect('join') },
+        { label: 'Back', tag: 'Esc', action: () => this.back() }
+      ], uiText(3))
+    }
+    this.statusView = this.add.text(W / 2, 244, this.status, uiText(3, PAL.moon1)).setOrigin(0.5)
+  }
+
+  private field(label: string, y: number, max: number, value: string, placeholder: string): HTMLInputElement {
+    this.add.text(109, y, label, uiText(3)).setOrigin(0, 0.5)
+    this.add.rectangle(286, y, 159, 22, PAL.night0).setStrokeStyle(1, PAL.gold1)
+    const input = document.createElement('input')
+    input.type = 'text'
+    input.maxLength = max
+    input.value = value
+    input.placeholder = placeholder
+    input.className = 'thief-name'
+    input.setAttribute('aria-label', label)
+    input.style.cssText = 'width: 145px; height: 18px; padding: 0; border: 0; background: transparent;' +
+      'color: ' + hex(PAL.gold2) + '; font: ' + (48 / SCALE) + 'px "' + FONT + '"; outline-color: ' + hex(PAL.gold1)
+    this.add.dom(286, y, input)
+    return input
+  }
+
+  private showStatus(message: string): void {
+    this.status = message
+    this.statusView?.setText(message)
+  }
+
+  private connect(type: 'create' | 'join'): void {
+    if (this.socket) return
+    if (type === 'join' && !isRoomCode(this.code)) {
+      this.showStatus('Enter the 4-letter room code.')
+      this.codeInput?.focus()
+      return
+    }
+    const scanName = this.registry.get('thief') as string | undefined
+    const name = (scanName && isThiefName(scanName) ? scanName : this.name.trim()) || randomThiefName()
+    if (!isThiefName(name)) {
+      this.showStatus('Use up to 16 printable characters.')
+      this.nameInput?.focus()
+      return
+    }
+    this.roomName = name
+    this.nameInput?.blur()
+    this.codeInput?.blur()
+    this.showStatus('Connecting...')
+    let socket: WebSocket
+    try { socket = new WebSocket(serverUrl) } catch {
+      this.showStatus(unreachable)
+      return
+    }
+    this.socket = socket
+    this.clockOffset = Date.now() - performance.now()
+    this.timer = this.time.delayedCall(5000, () => {
+      this.close()
+      this.showStatus(unreachable)
+    })
+    let pingAt = 0
+    socket.onopen = () => {
+      if (this.socket !== socket) return
+      pingAt = performance.now()
+      this.send({ type: 'ping' })
+      this.send(type === 'create' ? { type, name } : { type, name, code: this.code })
+    }
+    socket.onmessage = ({ data }) => {
+      if (this.socket !== socket) return
+      const message = JSON.parse(data) as ServerMessage
+      if (message.type === 'pong') {
+        this.clockOffset = message.now - (pingAt + performance.now()) / 2
+        return
+      }
+      this.timer?.remove()
+      if (message.type === 'error') {
+        if (!this.lobby) this.close()
+        this.showStatus(message.message)
+      } else if (message.type === 'lobby') {
+        this.lobby = message
+        this.status = ''
+        this.draw()
+      } else if (message.type === 'start') {
+        this.match = message
+        this.deadline = message.startAt - this.clockOffset
+        this.draw()
+      }
+    }
+    socket.onclose = () => {
+      if (this.socket !== socket) return
+      const wasInRoom = !!this.lobby
+      this.reset(wasInRoom ? 'Disconnected from the room.' : unreachable)
+    }
+  }
+
+  private send(message: ClientMessage): void {
+    if (this.socket?.readyState === WebSocket.OPEN) this.socket.send(JSON.stringify(message))
+  }
+
+  private back(): void {
+    if (this.socket) {
+      if (this.lobby) this.send({ type: 'leave' })
+      this.reset('')
+    } else this.scene.start('Title')
+  }
+
+  private reset(message: string): void {
+    this.close()
+    this.match = undefined
+    this.lobby = undefined
+    this.status = message
+    this.draw()
+  }
+
+  private close(): void {
+    this.timer?.remove()
+    this.timer = undefined
+    const socket = this.socket
+    this.socket = undefined
+    if (!socket) return
+    socket.onopen = socket.onmessage = socket.onclose = null
+    socket.close()
+  }
+}

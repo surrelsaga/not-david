@@ -8,6 +8,7 @@ else {
   const { Title } = await import('./title')
   const { Story } = await import('./story')
   const { Settings } = await import('./settings')
+  const { Multiplayer } = await import('./multiplayer')
   const { loadAudio } = await import('./audio')
   await (await import('./art/font')).loadFont()
   const directHeist = /(?:^#|[,&])(?:spawn=|tutorial(?:$|[,&]))/.test(location.hash) || import.meta.env.DEV && location.hash.includes('autoplay')
@@ -22,6 +23,6 @@ else {
     backgroundColor: '#0e0b1a',
     scale: { mode: Phaser.Scale.FIT, autoCenter: Phaser.Scale.CENTER_BOTH },
     callbacks: { postBoot: loadAudio },
-    scene: [directHeist ? Heist : Title, ...(directHeist ? [Title] : [Heist]), Story, Scan, Fitting, Hud, Result, Settings]
+    scene: [directHeist ? Heist : Title, ...(directHeist ? [Title] : [Heist]), Story, Scan, Fitting, Hud, Result, Settings, Multiplayer]
   })
 }

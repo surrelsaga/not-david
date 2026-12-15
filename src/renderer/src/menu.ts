@@ -34,11 +34,11 @@ export function menuRows(
     label.setColor(hex(i === selected ? PAL.gold3 : rows[i].action ? PAL.marble4 : PAL.marble2))
     tag.setColor(hex(PAL.marble2))
   })
-  const select = (i: number) => {
+  const select = (i: number, sound = true) => {
     if (i === selected) return
     selected = i
     refresh()
-    playSound(scene, 'ui', 0.22)
+    if (sound) playSound(scene, 'ui', 0.22)
   }
   const activate = () => {
     playSound(scene, 'ui', 0.22)

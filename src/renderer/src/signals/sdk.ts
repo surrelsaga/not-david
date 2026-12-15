@@ -62,10 +62,8 @@ async function connect(onCameraEnded: () => void): Promise<void> {
   })
 
   instance.on('streamAvailable', (stream) => {
-    if (stopping) {
-      stream.getTracks().forEach((track) => track.stop())
-      return
-    }
+    // The SDK clones the track after this callback. Let the pending stop release it.
+    if (stopping) return
     const video = (sdkSignals.source as HTMLVideoElement | null) ?? document.createElement('video')
     video.muted = true
     video.playsInline = true

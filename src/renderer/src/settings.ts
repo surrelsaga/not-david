@@ -5,6 +5,7 @@ import { getVolume, isMuted, playSound, setVolume, toggleMute } from './audio'
 import { Heist, W, H, SCALE } from './scenes'
 import { menuRows, onMenuKey } from './menu'
 import { uiText } from './title'
+import { setTutorialDone } from './tutorial-progress'
 
 export class Settings extends Phaser.Scene {
   constructor() { super('Settings') }
@@ -19,9 +20,10 @@ export class Settings extends Phaser.Scene {
     let replay = false
     const close = () => {
       if (from === 'Heist' && replay) {
+        const { returnToMultiplayer } = this.scene.get('Heist') as Heist
         this.scene.stop('Hud')
         this.scene.stop('Heist')
-        this.scene.start('Heist', { map: 'tutorial' })
+        this.scene.start('Heist', { map: 'tutorial', returnToMultiplayer })
         return
       }
       if (from === 'Heist') {
@@ -42,7 +44,7 @@ export class Settings extends Phaser.Scene {
       { label: 'Volume', action: () => changeVolume(10) },
       { label: 'Sound', action: () => { toggleMute(this); refresh() } },
       { label: 'Replay tutorial', action: () => {
-        this.registry.remove('tutorial-done')
+        setTutorialDone(this, false)
         for (const key of Object.keys(this.registry.getAll())) {
           if (key.startsWith('coach-seen-')) this.registry.remove(key)
         }

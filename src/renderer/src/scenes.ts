@@ -16,6 +16,8 @@ import type { Bot, Controls } from './dev/autoplay'
 import { onMenuKey } from './menu'
 import { playSound, toggleMute } from './audio'
 import { coach, type CoachSide, type CoachTarget } from './coach'
+import { endFaceSession } from './face/session'
+import { setTutorialDone, tutorialDone } from './tutorial-progress'
 
 export const W = 480, H = 270
 export const SCALE = 3
@@ -67,7 +69,7 @@ const coachCopy = {
   face: 'Copy the face on the sign.\nGreen = good.',
   stand: "You're in position.\nStand still and become art.",
   mummy: 'Mummy: close your eyes at the warning sound.\nOpen them when you hear the low chime.',
-  armour: "Armour: blink and make any face.\nBut don't move your head.",
+  armour: "Armour: blink and make any face you like.\nJust keep your head still.",
   fake: FAKE_COPY,
   heart: "Extra heart: if you get caught,\nyou keep going from here.",
   heartsHeld: "This shows the heart you have.\nYou can hold one at a time.",
@@ -84,6 +86,9 @@ export class Heist extends Phaser.Scene {
   s!: State
   level!: Level
   private mapKey!: MapKey
+  returnToMultiplayer = false
+  private multiplayerRun = false
+  private needsBaseline = false
   private devSpawn?: Pt
   get isTutorial(): boolean { return this.mapKey === 'tutorial' }
   private passed = new Set<number>()
@@ -126,20 +131,23 @@ export class Heist extends Phaser.Scene {
 
   constructor() { super('Heist') }
 
-  init(data?: { map?: MapKey }): void {
+  init(data?: { map?: MapKey; seed?: number; startAt?: number; returnToMultiplayer?: boolean }): void {
+    this.returnToMultiplayer = !!data?.returnToMultiplayer
+    this.multiplayerRun = data?.startAt !== undefined
+    this.needsBaseline = usingCamera && (this.returnToMultiplayer || this.multiplayerRun)
     // Keep the dev-only Hall coordinate shortcuts used for art and physics checks.
     const hash = location.hash.slice(1).replace(',spawn=', '&spawn=')
     const coords = new URLSearchParams(hash).get('spawn')?.split(',').map(Number)
-    this.devSpawn = coords && Number.isFinite(coords[0]) && Number.isFinite(coords[1])
+    this.devSpawn = !this.multiplayerRun && coords && Number.isFinite(coords[0]) && Number.isFinite(coords[1])
       ? { x: coords[0], y: coords[1] } : undefined
     const autoplay = import.meta.env.DEV && location.hash.includes('autoplay')
     const directTutorial = /(?:^|[,&#])tutorial(?:$|[,&])/.test(location.hash)
-    this.mapKey = data?.map ?? (directTutorial ? 'tutorial' : autoplay || this.devSpawn || this.registry.get('tutorial-done') ? 'hall' : 'tutorial')
+    this.mapKey = data?.map ?? (directTutorial ? 'tutorial' : autoplay || this.devSpawn || tutorialDone(this) ? 'hall' : 'tutorial')
     const fixed = /(?:^|[,&#])seed=(\d{4,5})(?=$|[,&])/.exec(location.hash)
     let seed: number | undefined
     if (!this.isTutorial) {
-      seed = fixed ? Number(fixed[1]) : 1000 + crypto.getRandomValues(new Uint32Array(1))[0] % 99000
-      if (!fixed && seed === this.registry.get('hall-seed')) seed = seed === 99999 ? 1000 : seed + 1
+      seed = data?.seed ?? (fixed ? Number(fixed[1]) : 1000 + crypto.getRandomValues(new Uint32Array(1))[0] % 99000)
+      if (data?.seed === undefined && !fixed && seed === this.registry.get('hall-seed')) seed = seed === 99999 ? 1000 : seed + 1
       this.registry.set('hall-seed', seed)
     }
     this.level = levelFromTiled(maps[this.mapKey], seed)
@@ -263,6 +271,10 @@ export class Heist extends Phaser.Scene {
   }
 
   update(_t: number, deltaMs: number): void {
+    if (this.needsBaseline && signals.head && !signals.validationCode) {
+      signals.setBaseline(signals.head)
+      this.needsBaseline = false
+    }
     const { level } = this
     const k = this.keys
     if (Phaser.Input.Keyboard.JustDown(k.m)) toggleMute(this)
@@ -459,12 +471,16 @@ export class Heist extends Phaser.Scene {
   }
 
   private startHall(): void {
-    this.registry.set('tutorial-done', true)
+    setTutorialDone(this, true)
     this.scene.stop('Hud')
-    this.scene.restart({ map: 'hall' })
+    if (this.returnToMultiplayer) {
+      endFaceSession(this.game)
+      this.scene.start('Multiplayer')
+    } else this.scene.restart({ map: 'hall' })
   }
 
   private offerCoach(id: CoachId, anchor?: CoachAnchor, step?: string): void {
+    if (this.multiplayerRun) return
     const hallLesson = !['intro', 'controls', 'eyes', 'suspicion', 'settings', 'guard', 'face', 'stand'].includes(id)
     if (import.meta.env.DEV && location.hash.includes('autoplay')) return
     if ((!this.isTutorial && !hallLesson) || this.registry.get(`coach-seen-${id}`)) return
@@ -527,7 +543,7 @@ export class Heist extends Phaser.Scene {
       const plaqueX = x + set.plaqueSlot.x
       const plaqueY = y + (stand ? set.plaqueSlot.y : portraitPlaqueY)
       if (special) {
-        this.add.image(plaqueX + 4, plaqueY + 4, artKey('icon', special === 'mummy' ? 'shutEyes' : 'head'))
+        this.add.image(plaqueX + 4, plaqueY + 4, artKey('icon', special === 'mummy' ? 'shutEyes' : 'helmet'))
       } else if (exhibit.face && (!this.isTutorial || checksFace)) {
         this.add.image(plaqueX, plaqueY, artKey('plaqueFaces', exhibit.face)).setOrigin(0)
       }
