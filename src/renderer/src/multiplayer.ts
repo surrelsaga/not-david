@@ -3,6 +3,7 @@ import { drawMuseumPanel } from './art/panel'
 import { FONT } from './art/font'
 import { hex, PAL } from './art/palette'
 import { endFaceSession } from './face/session'
+import { canSendFace, localFaceTile } from './face/texture'
 import { menuRows, onMenuKey } from './menu'
 import { W, H, SCALE } from './scenes'
 import { startSignals } from './signals'
@@ -16,6 +17,9 @@ import {
 const serverUrl = import.meta.env.RENDERER_VITE_SERVER_URL || 'ws://localhost:8787'
 const unreachable = "Can't reach the server. Try again."
 const nonCodeLetter = new RegExp('[^' + ROOM_LETTERS + ']', 'g')
+export const shareFaceKey = 'multiplayer-share-face'
+export const faceChoiceLabel = (scene: Phaser.Scene): string =>
+  scene.registry.get(shareFaceKey) ? 'Face: shared' : 'Face: hidden'
 
 export class Match {
   readonly alarms: number[] = []
@@ -31,6 +35,9 @@ export class Match {
   escapeRejected?: string
   get lost(): boolean { return this.socket.readyState !== WebSocket.OPEN }
   private nextStateAt = 0
+  private nextFaceAt = 0
+  private sentFace = false
+  onFace?: (id: string, tile: string | null) => void
 
   constructor(readonly socket: WebSocket, readonly room: Lobby, readonly start: Start, readonly clockOffset: number) {
     this.standings = room.players.map(({ id }) => ({ id }))
@@ -55,6 +62,23 @@ export class Match {
     if (immediate || this.socket.bufferedAmount === 0) this.send({ type: 'state', state })
   }
 
+  sendFace(shared: boolean): void {
+    if (!shared || !canSendFace()) { this.hideFace(); return }
+    const now = performance.now()
+    if (now < this.nextFaceAt || this.lost || this.socket.bufferedAmount > 0) return
+    this.nextFaceAt = now + 200
+    const tile = localFaceTile()
+    if (!tile) { this.hideFace(); return }
+    this.send({ type: 'face', tile })
+    this.sentFace = true
+  }
+
+  hideFace(): void {
+    if (!this.sentFace) return
+    this.sentFace = false
+    this.send({ type: 'face', tile: null })
+  }
+
   leave(): void {
     this.send({ type: 'leave' })
     this.socket.close()
@@ -65,6 +89,10 @@ export class Match {
       case 'state':
         this.thieves.set(message.playerId, message.state)
         this.stateReceivedAt.set(message.playerId, performance.now())
+        break
+      case 'face':
+        if (!this.left.has(message.playerId) && this.room.players.some(({ id }) =>
+          id === message.playerId && id !== this.room.playerId)) this.onFace?.(message.playerId, message.tile)
         break
       case 'coins': this.coins = message.coins; break
       case 'distraction': this.incoming = message; break
@@ -89,8 +117,14 @@ export class Match {
       case 'left':
         this.left.add(message.playerId)
         this.thieves.delete(message.playerId)
+        this.onFace?.(message.playerId, null)
         break
-      case 'ranking': this.standings = message.standings; break
+      case 'ranking':
+        this.standings = message.standings
+        for (const { id, escapedAt } of this.standings) {
+          if (escapedAt !== undefined) this.onFace?.(id, null)
+        }
+        break
       case 'lobby': this.lobby = message; break
     }
   }
@@ -175,6 +209,19 @@ export class Multiplayer extends Phaser.Scene {
     this.codeInput = undefined
     drawMuseumPanel(this.add.graphics(), W, H, 65, 11, 350, 248)
     this.add.text(W / 2, 30, 'Multiplayer', uiText(6, PAL.gold3)).setOrigin(0.5)
+    if (this.registry.get(shareFaceKey) === undefined) {
+      this.add.text(W / 2, 93,
+        'In multiplayer, your pixel face is shown to the players in your room.\n' +
+        'Only the small pixel picture is sent, never your camera video. It is not saved.',
+        { ...uiText(3), align: 'center', lineSpacing: 5, wordWrap: { width: 306 } }).setOrigin(0.5)
+      this.menu = menuRows(this, 104, 155, 272, 25, [
+        { label: 'Share my pixel face', action: () => this.chooseFace(true) },
+        { label: 'Play without my face', action: () => this.chooseFace(false) },
+        { label: 'Back', tag: 'Esc', action: () => this.back() }
+      ], uiText(3))
+      return
+    }
+    const faceRow = { label: faceChoiceLabel(this), action: () => this.chooseFace(!this.registry.get(shareFaceKey)) }
     if (this.match) {
       this.add.text(W / 2, 95, 'The heist starts in', uiText(4)).setOrigin(0.5)
       this.countdown = this.add.text(W / 2, 151, '', uiText(12, PAL.gold3)).setOrigin(0.5)
@@ -201,9 +248,10 @@ export class Multiplayer extends Phaser.Scene {
       const rows = [
         { label: me.ready ? 'Cancel ready' : 'Ready', action: () => this.send({ type: 'ready', ready: !me.ready }) },
         ...(me.host ? [{ label: 'Start', action: canStart ? () => this.startMatch() : undefined }] : []),
+        faceRow,
         { label: 'Leave', tag: 'Esc', action: () => this.back() }
       ]
-      this.menu = menuRows(this, 96, 183, 288, 19, rows, uiText(3))
+      this.menu = menuRows(this, 96, 179, 288, 18, rows, uiText(3))
       if (rows[selected]?.action) this.menu.select(selected, false)
     } else {
       this.nameInput = this.field('Thief name', 73, MAX_NAME_LENGTH, this.name, 'Random name')
@@ -213,13 +261,21 @@ export class Multiplayer extends Phaser.Scene {
         this.code = this.codeInput!.value.toUpperCase().replace(nonCodeLetter, '').slice(0, 4)
         this.codeInput!.value = this.code
       })
-      this.menu = menuRows(this, 108, 141, 264, 23, [
+      this.menu = menuRows(this, 108, 133, 264, 24, [
         { label: 'Create room', action: () => this.connect('create') },
         { label: 'Join room', action: () => this.connect('join') },
+        faceRow,
         { label: 'Back', tag: 'Esc', action: () => this.back() }
       ], uiText(3))
     }
     this.statusView = this.add.text(W / 2, 244, this.status, uiText(3, PAL.moon1)).setOrigin(0.5)
+  }
+
+  private chooseFace(shared: boolean): void {
+    const firstChoice = this.registry.get(shareFaceKey) === undefined
+    this.registry.set(shareFaceKey, shared)
+    this.draw(firstChoice)
+    if (!firstChoice && !this.lobby) this.menu.select(2, false)
   }
 
   private field(label: string, y: number, max: number, value: string, placeholder: string): HTMLInputElement {

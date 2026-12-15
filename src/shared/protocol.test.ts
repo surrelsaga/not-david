@@ -1,9 +1,30 @@
 import { describe, expect, it } from 'vitest'
 import { isThiefName, parseClientMessage } from './protocol.mjs'
+import { FACE_TILE_BYTES, FACE_W, FACE_H, drawFaceTile, encodeFaceTile, readFaceTile } from './face-tile.mts'
 
 const state = { x: 455.25, y: 608, facing: -1, anim: 'climb', frozen: false, suspicion: 99, loot: true, caught: false, coins: 15 }
 
 describe('client messages', () => {
+  it('round trips only the native face tile and its palette', () => {
+    const rgba = new Uint8ClampedArray(FACE_W * FACE_H * 4)
+    for (let i = 1; i < 14; i++) rgba.set([i, i + 20, i + 40, 255], i * 4)
+    const tile = encodeFaceTile(rgba)!
+    expect(atob(tile)).toHaveLength(FACE_TILE_BYTES)
+    expect(encodeFaceTile(new Uint8ClampedArray(rgba.length * 9))).toBeUndefined()
+    const raw = JSON.stringify({ type: 'face', tile })
+    expect(parseClientMessage(raw)).toEqual({ type: 'face', tile })
+    const decoded = new Uint8ClampedArray(rgba.length)
+    drawFaceTile(readFaceTile(tile)!, decoded)
+    expect(decoded).toEqual(rgba)
+    expect(parseClientMessage('{"type":"face","tile":null}')).toEqual({ type: 'face', tile: null })
+  })
+
+  it.each([
+    btoa('\0'.repeat(FACE_TILE_BYTES - 3)),
+    btoa(String.fromCharCode(14) + '\0'.repeat(FACE_TILE_BYTES - 1))
+  ])('rejects a face with the wrong length or an invalid index', (tile) => {
+    expect(parseClientMessage(JSON.stringify({ type: 'face', tile }))).toBeUndefined()
+  })
   it('accepts valid messages and trims names', () => {
     expect(parseClientMessage('{"type":"create","name":"  The Fox  "}')).toEqual({ type: 'create', name: 'The Fox' })
     expect(parseClientMessage('{"type":"join","name":"Élan","code":"ABYZ"}')).toEqual({ type: 'join', name: 'Élan', code: 'ABYZ' })

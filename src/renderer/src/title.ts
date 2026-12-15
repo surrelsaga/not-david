@@ -84,7 +84,7 @@ export class Title extends Phaser.Scene {
     const details = [
       ...column(38, 'Privacy', [
         'This game uses your laptop camera',
-        'Face data stays on this computer',
+        'Solo face data stays on this computer',
         'Multiplayer shares your thief name'
       ]),
       ...column(250, 'Credits', [

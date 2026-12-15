@@ -1,4 +1,5 @@
 import { isDistraction, type Distraction } from './distractions.mts'
+import { readFaceTile } from './face-tile.mts'
 
 export const ROOM_LETTERS = 'ABCDEFGHJKLMNPQRSTUVWXYZ'
 export const MAX_NAME_LENGTH = 16
@@ -17,6 +18,7 @@ export type ClientMessage =
   | { type: 'ready'; ready: boolean }
   | { type: 'leave' | 'start' | 'ping' | 'caught' | 'escaped' | 'back' }
   | { type: 'state'; state: ThiefState }
+  | { type: 'face'; tile: string | null }
   | { type: 'distract'; targetId: string; freeze: number; kind: Distraction }
 
 export type Player = { id: string; name: string; host: boolean; ready: boolean }
@@ -25,6 +27,7 @@ export type Start = { type: 'start'; seed: number; startAt: number }
 export type Standing = { id: string; escapedAt?: number; left?: boolean }
 export type ServerMessage = Lobby | Start | { type: 'pong'; now: number } | { type: 'error'; message: string }
   | { type: 'state'; playerId: string; state: ThiefState }
+  | { type: 'face'; playerId: string; tile: string | null }
   | { type: 'caught'; playerId: string; at: number }
   | { type: 'left'; playerId: string }
   | { type: 'ranking'; standings: Standing[] }
@@ -79,6 +82,12 @@ export function parseClientMessage(raw: string): ClientMessage | undefined {
     case 'state':
       if (fields === 2 && 'state' in value && isThiefState(value.state)) {
         return { type: 'state', state: value.state }
+      }
+      return
+    case 'face':
+      if (fields === 2 && 'tile' in value &&
+          (value.tile === null || (typeof value.tile === 'string' && readFaceTile(value.tile)))) {
+        return { type: 'face', tile: value.tile }
       }
   }
 }

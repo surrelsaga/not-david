@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { WebSocket } from 'ws'
 import hall from '../src/renderer/src/maps/grand-hall.json' with { type: 'json' }
 import { createRoomServer } from './rooms.mjs'
+import { FACE_TILE_BYTES } from '../src/shared/face-tile.mts'
 
 describe('room server', () => {
   let running
@@ -307,5 +308,35 @@ describe('room server', () => {
     expect(newLobby.players).toEqual(guestLobby.players)
     outsider.send({ type: 'ping' })
     expect((await outsider.next()).type).toBe('pong')
+  })
+
+  it.each(['short', 'invalid index'])('relays a valid face only in its match and drops a %s face', async (kind) => {
+    await listen({ startDelayMs: 0 })
+    const { host, lobby } = await create()
+    const { host: outsider } = await create('Owl')
+    const { guest } = await join(lobby.code)
+    await host.next()
+    const tile = btoa('\u0001' + '\0'.repeat(FACE_TILE_BYTES - 1))
+    host.send({ type: 'face', tile })
+    host.send({ type: 'ping' })
+    expect((await host.next()).type).toBe('pong')
+    for (const client of [host, guest]) {
+      client.send({ type: 'ready', ready: true })
+      expect((await host.next()).type).toBe('lobby')
+      expect((await guest.next()).type).toBe('lobby')
+    }
+    host.send({ type: 'start' })
+    await Promise.all([host.next(), guest.next()])
+    host.send({ type: 'face', tile })
+    expect(await guest.next()).toEqual({ type: 'face', playerId: lobby.playerId, tile })
+    host.send({ type: 'face', tile: null })
+    expect(await guest.next()).toEqual({ type: 'face', playerId: lobby.playerId, tile: null })
+    outsider.send({ type: 'ping' })
+    expect((await outsider.next()).type).toBe('pong')
+    const closed = once(host.socket, 'close')
+    const invalid = kind === 'short' ? tile.slice(4) : '4' + tile.slice(1)
+    host.send({ type: 'face', tile: invalid })
+    await closed
+    expect(await guest.next()).toEqual({ type: 'left', playerId: lobby.playerId })
   })
 })

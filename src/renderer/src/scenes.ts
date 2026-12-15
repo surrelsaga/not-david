@@ -12,10 +12,10 @@ import { GOLDEN_PAINTING, GUARD, PLINTH, PORTRAIT_FRAME, SPECIAL_EXHIBITS } from
 import { GUARD_CHECKS, LESSON_AWAY, MOVED_IN_LIGHT, SPEED_MULTIPLIER, TUNE, exhibitAt, guardOver, inRect, levelFromTiled, matchGuard, newState, respawn, step, syncMatchGuards, topFace, type Event, type Exhibit, type GuardCheck, type Level, type Pt, type State } from './game/rules'
 import { signals, usingCamera } from './signals'
 import { validationMessage } from './signals/messages'
-import { clearCaughtFaces, snapshotFace, updateFace, wallKey, wallTexture, type CaughtFace } from './face/texture'
+import { clearCaughtFaces, clearRemoteFaces, latestFaceTexture, receiveFace, snapshotFace, updateFace, wallKey, wallTexture, type CaughtFace } from './face/texture'
 import type { Bot, Controls } from './dev/autoplay'
 import { menuRows, onMenuKey } from './menu'
-import type { Match } from './multiplayer'
+import { shareFaceKey, type Match } from './multiplayer'
 import { MIN_MATCH_SECONDS, type ThiefState } from '../../shared/protocol.mjs'
 import { playSound, toggleMute } from './audio'
 import { coach, type CoachSide, type CoachTarget } from './coach'
@@ -216,6 +216,16 @@ export class Heist extends Phaser.Scene {
     this.reportedLeft.clear()
     this.lastGuardLog = -1
     if (this.match) {
+      const match = this.match
+      const detachFace = (id: string) => {
+        const face = this.peers.get(id)?.thief.face
+        if (face?.scene) face.setTexture(artKey('stoneHead')).setDisplaySize(HEAD_W, HEAD_H)
+      }
+      match.onFace = (id, tile) => receiveFace(this.game, id, tile, detachFace)
+      this.events.once('shutdown', () => {
+        match.onFace = undefined
+        clearRemoteFaces(this.game)
+      })
       this.lastMatchTime = this.match.seconds
       syncMatchGuards(this.s, level, this.lastMatchTime, this.match.alarms)
     }
@@ -709,6 +719,7 @@ export class Heist extends Phaser.Scene {
 
   private drawPeers(deltaMs: number): void {
     const match = this.match!
+    const now = performance.now()
     for (const { id, name } of match.room.players) {
       if (id === match.room.playerId) continue
       let peer = this.peers.get(id)
@@ -722,6 +733,7 @@ export class Heist extends Phaser.Scene {
         }
         continue
       }
+      const face = latestFaceTexture(this.game, id, now)
       const state = match.thieves.get(id)
       if (!state) continue
       if (!peer) {
@@ -744,7 +756,9 @@ export class Heist extends Phaser.Scene {
       const y = Phaser.Math.Linear(thief.container.y, nextY, blend)
       thief.container.setPosition(x, y).setVisible(!special).setAlpha(state.caught ? 0.55 : 1)
       thief.body.setFlipX(state.facing < 0).play(animKey(look, stand || state.caught ? 'idle' : state.anim), true)
-      if (look === 'portrait') thief.face.setTint(C.gold1)
+      const texture = face ?? this.textures.get(artKey('stoneHead'))
+      if (thief.face.texture !== texture) thief.face.setTexture(texture.key).setDisplaySize(HEAD_W, HEAD_H)
+      if (!face && look === 'portrait') thief.face.setTint(C.gold1)
       else thief.face.clearTint()
       thief.beanie.setVisible(!stand).setFlipX(state.facing < 0)
       thief.painting.setVisible(state.loot && !stand).setX(state.facing * 4)
@@ -914,6 +928,7 @@ export class Heist extends Phaser.Scene {
     else this.thief.body.clearTint()
     this.thief.beanie.setVisible(!look).setFlipX(this.direction < 0)
     updateFace(this.game, look === 'statue' ? 'stone' : look === 'portrait' ? 'paint' : 'skin', this.time.now)
+    if (s.over !== 'escaped') this.match?.sendFace(this.registry.get(shareFaceKey) === true)
     const crown = y - BODY_H - HEAD_H
     this.distractionCrown = { x, y: specialDisguise && disguise ? disguise.y - PLINTH.size.h - SPECIAL_EXHIBITS[specialDisguise].size.h : crown }
     this.nameTag.setPosition(x, crown - 5).setVisible(!disguise && s.over !== 'caught')
@@ -930,6 +945,7 @@ export class Heist extends Phaser.Scene {
     const showHint = textures.length > 0
     this.hint.setVisible(!!showHint)
     if (showHint && ex) {
+      this.nameTag.setVisible(false)
       const height = ex.kind === 'portrait' ? portraitHeight
         : PLINTH.size.h + (ex.kind === 'statue' ? BODY_H + HEAD_H : SPECIAL_EXHIBITS[ex.kind].size.h)
       this.hint.setPosition(ex.x, ex.y - height - 12)
@@ -938,6 +954,13 @@ export class Heist extends Phaser.Scene {
         image.setVisible(!!textures[i])
         if (textures[i]) image.setX((i - (textures.length - 1) / 2) * 12).setTexture(textures[i])
       })
+    }
+    if (this.match) {
+      const bubble = this.hint.visible ? this.hallHintBacking.getBounds() : undefined
+      if (bubble) bubble.height += 5 // Include the pointer under the check icons.
+      for (const { tag } of this.peers.values()) {
+        tag.setVisible(!bubble || !Phaser.Geom.Intersects.RectangleToRectangle(tag.getBounds(), bubble))
+      }
     }
     if (this.isTutorial && !s.over) {
       const room = guardOver(s, level, feet, true)

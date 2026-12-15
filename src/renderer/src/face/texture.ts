@@ -1,5 +1,7 @@
 import type Phaser from 'phaser'
 import { signals } from '../signals'
+import { drawFaceTile, encodeFaceTile, readFaceTile } from '../../../shared/face-tile.mjs'
+import { RemoteFaces } from './remote'
 import { cropBox, FACE_W, FACE_H, medianFilter, recolour, unsharpMask, type Look, type SkinPalette } from './crop'
 
 function canvas(w = FACE_W, h = FACE_H): HTMLCanvasElement {
@@ -23,6 +25,7 @@ ctx.imageSmoothingEnabled = true
 ctx.imageSmoothingQuality = 'high'
 
 let lastAt = -Infinity
+let frameAt = -Infinity
 let lastLook: Look | undefined
 let skinPalette: SkinPalette | undefined
 let paletteAt = -Infinity
@@ -34,6 +37,45 @@ export interface CaughtFace {
 
 export const wallKey = 'wall-of-shame'
 export const wallTexture = (index: number): string => `caught-face-${index}`
+const remoteKey = 'remote-faces'
+const remoteTexture = (id: string): string => `remote-face-${id}`
+
+function remoteFaces(game: Phaser.Game): RemoteFaces<HTMLCanvasElement> | undefined {
+  return game.registry.get(remoteKey)
+}
+
+export function clearRemoteFaces(game: Phaser.Game): void {
+  remoteFaces(game)?.clear()
+  game.registry.remove(remoteKey)
+}
+
+export function receiveFace(game: Phaser.Game, id: string, tile: string | null, detach: (id: string) => void): void {
+  let faces = remoteFaces(game)
+  if (tile === null) { faces?.remove(id); return }
+  const bytes = readFaceTile(tile)
+  if (!bytes) return
+  if (!faces) {
+    faces = new RemoteFaces((playerId) => {
+      detach(playerId)
+      game.textures.remove(remoteTexture(playerId))
+    })
+    game.registry.set(remoteKey, faces)
+  }
+  const now = performance.now(), key = remoteTexture(id)
+  const texture = faces.get(id, now)
+    ? game.textures.get(key) as Phaser.Textures.CanvasTexture
+    : game.textures.createCanvas(key, FACE_W, FACE_H)!
+  const context = texture.getContext()
+  const image = context.createImageData(FACE_W, FACE_H)
+  drawFaceTile(bytes, image.data)
+  context.putImageData(image, 0, 0)
+  texture.refresh()
+  faces.set(id, texture.canvas, now)
+}
+
+export function latestFaceTexture(game: Phaser.Game, id: string, now: number): Phaser.Textures.Texture | undefined {
+  if (remoteFaces(game)?.get(id, now)) return game.textures.get(remoteTexture(id))
+}
 
 export function clearCaughtFaces(game: Phaser.Game): void {
   const wall: CaughtFace[] | undefined = game.registry.get(wallKey)
@@ -53,15 +95,28 @@ export function clearCaughtFaces(game: Phaser.Game): void {
 
 export function clearFace(game: Phaser.Game): void {
   clearCaughtFaces(game)
+  clearRemoteFaces(game)
   ctx.clearRect(0, 0, FACE_W, FACE_H)
   workCtx.clearRect(0, 0, WORK_W, WORK_H)
   for (const buffer of [raw, pixels, filtered]) buffer.data.fill(0)
-  lastAt = paletteAt = -Infinity
+  lastAt = paletteAt = frameAt = -Infinity
   lastLook = skinPalette = undefined
   if (game.textures.exists('face')) {
     const texture = game.textures.get('face') as Phaser.Textures.CanvasTexture
     texture.clear()
   }
+}
+
+export function canSendFace(): boolean {
+  const source = signals.source
+  if (!source || !signals.head || signals.validationCode !== 0 || performance.now() - frameAt > 250) return false
+  if (!(source instanceof HTMLVideoElement)) return true
+  const track = (source.srcObject as MediaStream | null)?.getVideoTracks()[0]
+  return !!track && track.readyState === 'live' && track.enabled && !track.muted && !source.paused
+}
+
+export function localFaceTile(): string | undefined {
+  return encodeFaceTile(pixels.data)
 }
 
 export function sourceSize(source: HTMLVideoElement | HTMLCanvasElement): { w: number; h: number } {
@@ -85,6 +140,7 @@ export function updateFace(game: Phaser.Game, look: Look, now: number): void {
     ctx.clearRect(0, 0, FACE_W, FACE_H)
     ctx.drawImage(work, 0, 0, FACE_W, FACE_H)
     unsharpMask(ctx.getImageData(0, 0, FACE_W, FACE_H).data, raw.data, FACE_W, FACE_H)
+    frameAt = performance.now()
   } else if (existing && look === lastLook) return // no new frame: keep the last image
 
   pixels.data.set(raw.data)

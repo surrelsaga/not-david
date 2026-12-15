@@ -7,6 +7,7 @@ import { menuRows, onMenuKey } from './menu'
 import { uiText } from './title'
 import { fliesEnabled, toggleFlies } from './distraction-view'
 import { setTutorialDone } from './tutorial-progress'
+import { faceChoiceLabel, shareFaceKey } from './multiplayer'
 
 export class Settings extends Phaser.Scene {
   constructor() { super('Settings') }
@@ -17,7 +18,7 @@ export class Settings extends Phaser.Scene {
     const heist = from === 'Heist' ? this.scene.get('Heist') as Heist : undefined
     const inMatch = !!heist?.match
     this.add.rectangle(0, 0, W, H, PAL.night0, 0.67).setOrigin(0)
-    drawMuseumFrame(this.add.graphics(), 95, 43, 290, inMatch ? 161 : 204)
+    drawMuseumFrame(this.add.graphics(), 95, 43, 290, inMatch ? 185 : 204)
     this.add.text(115, 54, 'Settings', uiText(6, PAL.gold3))
 
     let replay = false
@@ -52,7 +53,15 @@ export class Settings extends Phaser.Scene {
       { label: 'Volume', action: () => changeVolume(10) },
       { label: 'Sound', action: () => { toggleMute(this); refresh() } },
       { label: 'Fly distraction', action: () => { toggleFlies(); refresh() } },
-      ...(inMatch ? [{ label: 'Leave room', action: () => heist!.exitMatch(true) }] : [
+      ...(inMatch ? [
+        { label: faceChoiceLabel(this), action: () => {
+          const shared = !this.registry.get(shareFaceKey)
+          this.registry.set(shareFaceKey, shared)
+          if (!shared) heist!.match!.hideFace()
+          menu.setLabel(3, faceChoiceLabel(this))
+        } },
+        { label: 'Leave room', action: () => heist!.exitMatch(true) }
+      ] : [
         { label: 'Replay tutorial', action: () => {
           setTutorialDone(this, false)
           for (const key of Object.keys(this.registry.getAll())) {

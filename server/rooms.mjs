@@ -16,6 +16,7 @@ const START_DELAY_MS = 4_000
 const CAUGHT_COOLDOWN_MS = 1_500
 const MAX_ALARMS = 32
 const RATE_PER_SECOND = 30
+const FACE_INTERVAL_MS = 160
 const MAX_CONNECTIONS = 256
 const MAX_ROOMS = 128
 const MAX_BUFFERED_BYTES = 64_000
@@ -156,6 +157,7 @@ export function createRoomServer({
             member.state = undefined
             member.lastDistractedFreeze = 0
             member.lastCaughtAt = -Infinity
+            member.lastFaceAt = -Infinity
           }
           broadcast(room, start)
           return
@@ -177,6 +179,16 @@ export function createRoomServer({
           if (player.state) broadcast(room, { type: 'state', playerId: player.id, state: player.state }, player)
           send(socket, { type: 'distraction-sent', targetId, kind, coins: player.bank })
           send(target.socket, { type: 'distraction', from: player.name, freeze, kind })
+          return
+        }
+        case 'face': {
+          if (!room?.match || serverTime() < room.match.startAt ||
+              room.match.standings.some(({ id, escapedAt }) => id === player.id && escapedAt !== undefined)) return
+          if (message.tile !== null) {
+            if (now - player.lastFaceAt < FACE_INTERVAL_MS) return
+            player.lastFaceAt = now
+          }
+          broadcast(room, { type: 'face', playerId: player.id, tile: message.tile }, player)
           return
         }
         case 'state':
