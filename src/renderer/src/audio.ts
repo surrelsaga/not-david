@@ -41,8 +41,8 @@ export function toggleMute(scene: Phaser.Scene): void {
   localStorage.setItem(muteKey, String(muted))
 }
 
-export function playSound(scene: Phaser.Scene, key: string, volume: number): void {
+export function playSound(scene: Phaser.Scene, key: string, volume: number, detune = 0): void {
   if (!scene.sound.locked && !isMuted(scene) && scene.cache.audio.exists(key)) {
-    scene.sound.play(key, { volume, loop: false })
+    scene.sound.play(key, { volume, loop: false, detune })
   }
 }

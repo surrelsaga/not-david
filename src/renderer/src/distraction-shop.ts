@@ -119,7 +119,7 @@ export function distractionShop(
         const discount = priceFor(choice ?? kind, true)
         const amount = choice
           ? target?.leader ? `${discount} (${base})` : String(base)
-          : hasLeader ? `${base} / ${discount} ` : String(base)
+          : hasLeader ? `${base} / ${discount}` : String(base)
         price.setVisible(visible).setColor(color).setText(choice && target?.busy ? 'busy' : amount)
         star.setVisible(!!choice && !!target?.leader)
         icon.setVisible(!choice).setAlpha(allowed ? 1 : 0.4)

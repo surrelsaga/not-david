@@ -1107,13 +1107,13 @@ export class Hud extends Phaser.Scene {
       .on('pointerout', () => gear.setStrokeStyle(1, C.night5))
       .on('pointerdown', () => (this.scene.get('Heist') as Heist).openSettings())
     this.title = this.add.text(W / 2, 5, 'FREEZE', { ...textStyle(5), color: '#fff0a0', strokeThickness: 2 })
-      .setOrigin(0.5, 0)
+      .setOrigin(0.5, 0).setDepth(15)
     this.monitorFace = this.add.image(2, 2, heist.headTexture()).setOrigin(0).setDisplaySize(MONITOR_W, MONITOR_H)
     this.monitor = this.add.container(8, H - MONITOR_H - 31, [
       this.add.rectangle(0, 0, MONITOR_W + 4, MONITOR_H + 4, C.night3).setOrigin(0),
       this.add.rectangle(2, 2, MONITOR_W, MONITOR_H, C.night0).setOrigin(0),
       this.monitorFace
-    ]).setVisible(false)
+    ]).setDepth(15).setVisible(false)
     this.rec = this.add.circle(7, 7, 2, C.red2)
     this.monitor.add(this.rec)
     this.pause = this.add.text(W / 2, H / 2, '', {
@@ -1130,15 +1130,15 @@ export class Hud extends Phaser.Scene {
     this.board = players.map(({ id, name }, index) => {
       const x = SHOP_BOARD.x, y = 29 + index * 14
       this.add.rectangle(x, y, SHOP_BOARD.width, 13, C.night0, 0.92).setOrigin(0, 0.5).setStrokeStyle(1, C.night4)
-        .setInteractive({ useHandCursor: true }).on('pointerdown', () => this.shop?.open())
-      const label = this.add.text(x + 4, y, name, smallText).setOrigin(0, 0.5)
+        .setDepth(15).setInteractive({ useHandCursor: true }).on('pointerdown', () => this.shop?.open())
+      const label = this.add.text(x + 4, y, name, smallText).setOrigin(0, 0.5).setDepth(15)
       if (label.width > 60) label.setScale(60 / label.width)
       const star = this.add.text(x + 69, y, LEADER_STAR, { ...smallText, ...LEADER_STYLE })
-        .setOrigin(0.5).setVisible(false)
-      const flash = this.add.text(x + 76, y, '', smallText).setOrigin(0, 0.5)
-      const paint = this.add.image(x + 109, y, artKey('carriedPainting')).setDisplaySize(9, 10).setVisible(false)
-      this.add.image(x + 122, y, artKey('coinHud'))
-      const coins = this.add.text(x + 138, y, '0', smallText).setOrigin(1, 0.5)
+        .setOrigin(0.5).setDepth(15).setVisible(false)
+      const flash = this.add.text(x + 76, y, '', smallText).setOrigin(0, 0.5).setDepth(15)
+      const paint = this.add.image(x + 109, y, artKey('carriedPainting')).setDisplaySize(9, 10).setDepth(15).setVisible(false)
+      this.add.image(x + 122, y, artKey('coinHud')).setDepth(15)
+      const coins = this.add.text(x + 138, y, '0', smallText).setOrigin(1, 0.5).setDepth(15)
       return { id, name: label, flash, paint, coins, star }
     })
     this.notice = this.add.text(W / 2, 51, '', {
