@@ -67,7 +67,7 @@ const coachCopy = {
   face: 'Copy the face on the sign.\nGreen = good.',
   stand: "You're in position.\nStand still and become art.",
   mummy: 'Mummy: close your eyes at the warning sound.\nOpen them when you hear the low chime.',
-  armour: "Armour: blink and make any face.\nBut don't move your head.",
+  armour: "Armour: blink and make any face you like.\nJust keep your head still.",
   fake: FAKE_COPY,
   heart: "Extra heart: if you get caught,\nyou keep going from here.",
   heartsHeld: "This shows the heart you have.\nYou can hold one at a time.",
@@ -527,7 +527,7 @@ export class Heist extends Phaser.Scene {
       const plaqueX = x + set.plaqueSlot.x
       const plaqueY = y + (stand ? set.plaqueSlot.y : portraitPlaqueY)
       if (special) {
-        this.add.image(plaqueX + 4, plaqueY + 4, artKey('icon', special === 'mummy' ? 'shutEyes' : 'head'))
+        this.add.image(plaqueX + 4, plaqueY + 4, artKey('icon', special === 'mummy' ? 'shutEyes' : 'helmet'))
       } else if (exhibit.face && (!this.isTutorial || checksFace)) {
         this.add.image(plaqueX, plaqueY, artKey('plaqueFaces', exhibit.face)).setOrigin(0)
       }
