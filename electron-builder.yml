@@ -1,5 +1,5 @@
-appId: com.statueheist.app
-productName: Statue Heist
+appId: com.notdavid.app
+productName: Not David
 artifactName: "${productName}-${version}-${arch}.${ext}"
 npmRebuild: false
 files:
@@ -25,4 +25,4 @@ mac:
   identity: null
   hardenedRuntime: false
   extendInfo:
-    NSCameraUsageDescription: "Statue Heist uses your camera to read your face while you play. Nothing is saved or sent."
+    NSCameraUsageDescription: "Not David uses your camera to read your face while you play. Nothing is saved or sent."

@@ -16,7 +16,7 @@ async function createWindow(): Promise<void> {
     width: 1440,
     height: 810, // 3x the 480x270 base
     backgroundColor: '#000000',
-    title: 'Statue Heist',
+    title: 'Not David',
     webPreferences: {
       preload: require.resolve('@smartspectra/node-sdk/preload'),
       contextIsolation: true,

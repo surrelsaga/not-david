@@ -45,7 +45,7 @@ export class Title extends Phaser.Scene {
 
     const frame = this.add.graphics().setDepth(12)
     drawMuseumFrame(frame, 26, 60, 205, 114)
-    this.add.text(28, 12, 'STATUE HEIST', {
+    this.add.text(28, 12, 'NOT DAVID', {
       ...uiText(10, PAL.gold3), stroke: hex(PAL.night0), strokeThickness: 3
     }).setDepth(12)
 
