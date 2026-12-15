@@ -1048,6 +1048,8 @@ export const DISPLAY_CASE = {
   }
 } as const satisfies SpriteSet<'default'>
 
+// Steel: great helm with visor slit, pauldrons, breastplate, gold belt, gauntlets, greaves.
+const ARMOUR_LEGEND: Legend = { o: 'night0', k: 'night2', n: 'guard1', m: 'marble1', s: 'marble2', h: 'marble4', g: 'gold2' }
 const COFFIN_LEGEND: Legend = { ...PLINTH_LEGEND, l: 'gold3', m: 'guard1', r: 'red1' }
 
 export const SPECIAL_EXHIBITS = {
@@ -1081,31 +1083,31 @@ export const SPECIAL_EXHIBITS = {
     ] }
   },
   armour: {
-    size: { w: 16, h: 23 }, legend: PLINTH_LEGEND,
+    size: { w: 16, h: 23 }, legend: ARMOUR_LEGEND,
     frames: { default: [
-      '......oooo......',
-      '.....oddbco.....',
-      '....oddcbbbo....',
-      '....odcooobo....',
-      '....ocooooao....',
-      '.....ocbbao.....',
-      '...oodccbaooo...',
-      '..occdcbabcdbo..',
-      '.odcbodcaoacbao.',
-      '.odcoecbbbooabo.',
-      '.odcoedcbaoocbo.',
-      '.obboedcbaoocao.',
-      '.obcoobbaoobbao.',
-      '.oocoocbaoocoao.',
-      '..o..odbao..o...',
-      '.....obbao......',
-      '....odcoabo.....',
-      '....ocbobbo.....',
-      '....odcoaao.....',
-      '....ocboabo.....',
-      '....obcoabo.....',
-      '...odbo.obboo...',
-      '...oooo.ooooo...'
+      '.....oooooo.....',
+      '....onmsmmno....',
+      '....onmhsmno....',
+      '....oooooooo....',
+      '....onmsmmno....',
+      '....oknmmnko....',
+      '..oooookkooooo..',
+      '.onmsmokkommmno.',
+      '.omshhonnossmmo.',
+      '.oknmoshsmomnko.',
+      '.oknmosmmmomnko.',
+      '.onkoosmmmookno.',
+      '.omnoknmmnkonmo.',
+      '.osmooggggoommo.',
+      '.ohmoonmmnoomso.',
+      '..oooknmmnkooo..',
+      '...oknmoomnko...',
+      '...onmsoommno...',
+      '...okhsoomsko...',
+      '...onmoooomno...',
+      '...onmo..omno...',
+      '..oonmo..omnoo..',
+      '..ooooo..ooooo..'
     ] }
   }
 } as const satisfies Record<'mummy' | 'armour', SpriteSet>
