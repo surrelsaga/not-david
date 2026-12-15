@@ -94,15 +94,78 @@ export const SLIME_SPLAT = {
   }
 } as const satisfies SpriteSet<'default'>
 
-export type PigeonFrame = 'land0' | 'land1' | 'stand' | 'bob'
+// Trace authored contours through pixel centers to keep the glass splat crisp at any scale.
+type Pixel = readonly [number, number]
+const slimeWidth = 120
+const slimeHeight = 60
+const slimePixels = Array.from({ length: slimeHeight }, () => Array<string>(slimeWidth).fill('.'))
 
-// Land at 8 fps, then bob at 3 fps. Arc in from above and perch with row 13 on the statue crown.
+function paintSlime(color: string, points: readonly Pixel[]): void {
+  for (const [y, row] of slimePixels.entries()) {
+    const edges = points.flatMap(([x1, y1], index) => {
+      const [x2, y2] = points[(index + 1) % points.length]
+      const scan = y + 0.5
+      return (y1 > scan) !== (y2 > scan) ? [x1 + (scan - y1) * (x2 - x1) / (y2 - y1)] : []
+    }).sort((a, b) => a - b)
+    for (let i = 0; i < edges.length; i += 2) {
+      row.fill(color, Math.ceil(edges[i] - 0.5), Math.ceil(edges[i + 1] - 0.5))
+    }
+  }
+}
+
+paintSlime('d', [
+  [1, 23], [16, 21], [6, 7], [25, 17], [36, 13], [30, 3], [47, 12], [56, 9],
+  [60, 0], [67, 9], [82, 10], [99, 3], [92, 14], [102, 19], [119, 13],
+  [109, 24], [117, 30], [120, 36], [109, 34], [105, 42], [116, 54], [101, 49],
+  [99, 54], [94, 54], [93, 50], [83, 54], [82, 59], [76, 59], [75, 54],
+  [64, 56], [57, 56], [46, 53], [44, 58], [39, 58], [38, 53], [27, 50],
+  [25, 54], [20, 54], [18, 50], [6, 54], [11, 44], [6, 38], [0, 37], [7, 31]
+])
+paintSlime('m', [
+  [5, 24], [20, 22], [11, 12], [25, 19], [39, 14], [34, 7], [47, 14], [57, 11],
+  [61, 4], [66, 11], [82, 12], [94, 7], [89, 15], [102, 21], [114, 16],
+  [106, 24], [115, 31], [116, 34], [108, 32], [103, 42], [111, 50], [99, 46],
+  [98, 52], [95, 52], [94, 48], [81, 52], [81, 57], [77, 57], [76, 52],
+  [63, 54], [58, 54], [45, 51], [43, 56], [40, 56], [39, 51], [26, 48],
+  [24, 52], [21, 52], [20, 47], [10, 51], [14, 44], [8, 36], [3, 37], [10, 31]
+])
+paintSlime('h', [[11, 26], [25, 22], [37, 18], [51, 17], [47, 20], [32, 22], [23, 26], [16, 27]])
+paintSlime('w', [[19, 25], [27, 22], [37, 19], [41, 19], [36, 21], [27, 23]])
+paintSlime('h', [[65, 17], [76, 15], [92, 18], [99, 23], [95, 23], [88, 20], [75, 18]])
+paintSlime('w', [[73, 16], [81, 16], [88, 18], [81, 17]])
+paintSlime('h', [[83, 46], [93, 41], [98, 35], [99, 39], [95, 45], [87, 47]])
+paintSlime('d', [[16, 37], [23, 30], [35, 29], [38, 33], [33, 41], [22, 42]])
+paintSlime('.', [[16, 37], [23, 30], [35, 29], [36, 33], [31, 39], [22, 40]])
+paintSlime('d', [[51, 30], [58, 25], [66, 24], [73, 28], [76, 35], [72, 40], [62, 42], [54, 39]])
+paintSlime('.', [[51, 30], [58, 25], [66, 24], [73, 28], [74, 34], [70, 38], [62, 40], [55, 37]])
+paintSlime('d', [[83, 29], [88, 25], [96, 26], [101, 30], [97, 35], [91, 37], [84, 35]])
+paintSlime('.', [[83, 29], [88, 25], [96, 26], [100, 30], [95, 34], [90, 35], [85, 33]])
+paintSlime('.', [[40, 42], [45, 38], [49, 42], [46, 46], [42, 46]])
+
+export const SLIME_GLASS = {
+  size: { w: slimeWidth, h: slimeHeight },
+  legend: SLIME_SPLAT.legend,
+  frames: { default: slimePixels.map((row) => row.join('')) }
+} satisfies SpriteSet<'default'>
+
+export const SLIME_BALL = {
+  size: { w: 13, h: 9 },
+  legend: SLIME_SPLAT.legend,
+  frames: { default: [
+    '......ddd....', '....ddmmmdd..', '..dmhmwwhmmd.', '...dmhmmmmmd.',
+    '.dmmhmmmmhmmd', '..dmmmmmmmmd.', 'dmmd.dmmmdd..', '.dd...ddd....', '.............'
+  ] }
+} as const satisfies SpriteSet<'default'>
+
+export type PigeonFrame = 'up' | 'level' | 'down'
+
+// Wingbeats follow the same silhouette, with feet tucked in flight.
 export const PIGEON = {
   size: { w: 18, h: 14 },
   legend: { o: 'night0', d: 'guard1', b: 'moon0', n: 'night5', g: 'marble1', s: 'marble2', w: 'marble4', e: 'gold2', r: 'red2' },
-  anims: { land: ['land0', 'land1', 'stand'], stand: ['stand', 'bob'] },
+  anims: { flap: ['up', 'level', 'down', 'level'] },
   frames: {
-    land0: [
+    up: [
       '.oo...............',
       'obbo..............',
       'obwbo.............',
@@ -115,10 +178,10 @@ export const PIGEON = {
       '.oobdgsgsggdggo...',
       'obddooogggggoo....',
       '.ooo...ooooo......',
-      '.........ro.ro....',
-      '..........ro.ro...'
+      '.........oro......',
+      '..................'
     ],
-    land1: [
+    level: [
       '..................',
       '..................',
       '...........ooo....',
@@ -131,10 +194,10 @@ export const PIGEON = {
       '..oodgssggggoo....',
       'ooddooogoogoo.....',
       '.ooo....oooo......',
-      '.........ro.ro....',
-      '........rro.rro...'
+      '.........oro......',
+      '..................'
     ],
-    stand: [
+    down: [
       '..................',
       '..................',
       '...........ooo....',
@@ -144,46 +207,31 @@ export const PIGEON = {
       '.......oobndgsso..',
       '......osggsdgsso..',
       '..oo.ossgggdggo...',
-      '.obdoogsggggoo....',
-      'obddoooggggoo.....',
-      '.ooo...ooooo......',
-      '.........ro.ro....',
-      '........rro.rro...'
-    ],
-    bob: [
-      '..................',
-      '..................',
-      '..................',
-      '..................',
-      '............ooo...',
-      '...........obebo..',
-      '.......ooo.obdboo.',
-      '......osggobndgweo',
-      '..oo.ossgggdgssoo.',
-      '.obdoogsgggdgso...',
-      'obddoooggggoo.....',
-      '.ooo...ooooo......',
-      '.........ro.ro....',
-      '........rro.rro...'
+      '.obdooosggggoo....',
+      'obddoodbsbooo.....',
+      '.ooo.odbsbo.......',
+      '....odbsbo........',
+      '....obboo.........'
     ]
   }
-} as const satisfies SpriteSet<PigeonFrame> & { anims: Readonly<Record<'land' | 'stand', readonly PigeonFrame[]>> }
+} as const satisfies SpriteSet<PigeonFrame> & { anims: { flap: readonly PigeonFrame[] } }
 
-// Stamp briefly a few pixels below the perch after a head bob.
 export const PIGEON_SPLAT = {
-  size: { w: 14, h: 9 },
-  legend: { o: 'night0', d: 'marble1', s: 'marble2', w: 'marble4' },
+  size: { w: 14, h: 11 },
+  legend: { o: 'guard1', s: 'marble2', w: 'marble4' },
   frames: {
     default: [
       '...w..........',
       '..........w...',
       '......oo......',
       '.w...owwo.....',
-      '..o.owwsdo.ow.',
-      '..owoowwsoo...',
-      '..oswwwwsddoo.',
-      '.w..osssdddo..',
-      '.....oooooo...'
+      '..o.owwwso.ow.',
+      '..owoowwwoo...',
+      '..oswwwwwssoo.',
+      '.w..oswwsooo..',
+      '.....ooswo....',
+      '.......owo....',
+      '........o.....'
     ]
   }
 } as const satisfies SpriteSet<'default'>
@@ -204,6 +252,51 @@ export const FLY = {
     ]
   }
 } as const satisfies SpriteSet<FlyFrame> & { anims: { buzz: readonly FlyFrame[] } }
+
+const lensFlyBody = [
+  '...................',
+  '...................',
+  '......o.....o......',
+  '.......o...o.......',
+  '.......orroo.......',
+  '......orrdrrd......',
+  '...o..orwrwo..o....',
+  '....o.oohhdo.o.....',
+  '.oo..oohdddoo..oo..',
+  '...oo.ohdddo.oo....',
+  '.......oddho.......',
+  '.....o.oddho.o.....',
+  '....o.oodddoo.o....',
+  '...o...oddho...o...',
+  '........ooo........'
+]
+
+const lensFlyWings = [
+  ['...................', '..so.........os....', '.swso.......osws...', 'oswwso.....oswwso..', '.ossmso...osmssso..', '..oomsso.ossmoo....', '....ooms.smoo......'],
+  ['...................', '...................', '...................', '...................', '...................', '.osso.......osso...', 'oswwso.....oswwso..', '.ossmso...osmssso..', '..oosmso.osmsoo....', '....ooms.smoo......'],
+  ['...................', '...................', '...................', '...................', '...................', '...................', '...................', '...................', '...................', '...oo.........oo...', '..osso.......osso..', '..oswso.....oswso..', '...osso.....osso...', '....oo.......oo....']
+]
+
+function lensFlyFrame(wings: readonly string[], hands?: string): string[] {
+  return lensFlyBody.map((row, y) => {
+    if (y === 4 && hands) return hands
+    return [...row].map((pixel, x) => pixel === '.' ? wings[y]?.[x] ?? '.' : pixel).join('')
+  })
+}
+
+type LensFlyFrame = 'beat0' | 'beat1' | 'rub0' | 'rub1'
+
+export const LENS_FLY = {
+  size: { w: 19, h: 15 },
+  legend: { ...FLY.legend, h: 'night4', s: 'moon0' },
+  anims: { flight: ['beat0', 'beat1'], groom: ['rub0', 'rub1'] },
+  frames: {
+    beat0: lensFlyFrame(lensFlyWings[0]),
+    beat1: lensFlyFrame(lensFlyWings[1]),
+    rub0: lensFlyFrame(lensFlyWings[2], '.....o.orroo.o.....'),
+    rub1: lensFlyFrame(lensFlyWings[2], '......oorrooo......')
+  }
+} as const satisfies SpriteSet<LensFlyFrame> & { anims: Readonly<Record<'flight' | 'groom', readonly LensFlyFrame[]>> }
 
 const COIN_LEGEND = { o: 'gold0', k: 'gold1', y: 'gold2', w: 'gold3' } as const satisfies Legend
 
@@ -273,9 +366,12 @@ export const DISTRACTION_ICONS = {
 export const DISTRACTION_SPRITES = {
   spider: SPIDER,
   slimeSplat: SLIME_SPLAT,
+  slimeGlass: SLIME_GLASS,
+  slimeBall: SLIME_BALL,
   pigeon: PIGEON,
   pigeonSplat: PIGEON_SPLAT,
   fly: FLY,
+  lensFly: LENS_FLY,
   coin: COIN,
   coinHud: COIN_HUD
 } as const satisfies Record<string, SpriteSet>
