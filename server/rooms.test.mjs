@@ -13,7 +13,7 @@ describe('room server', () => {
   let url
 
   async function listen(options) {
-    running = createRoomServer(options)
+    running = createRoomServer({ log: () => {}, ...options })
     running.http.listen(0, '127.0.0.1')
     await once(running.http, 'listening')
     url = 'ws://127.0.0.1:' + running.http.address().port
@@ -108,7 +108,8 @@ describe('room server', () => {
   })
 
   it('requires the host and all players ready, synchronizes start, and rejects a late join', async () => {
-    await listen()
+    const lines = []
+    await listen({ log: (line) => lines.push(line) })
     const { host, lobby } = await create()
     const { guest } = await join(lobby.code)
     await host.next()
@@ -129,6 +130,12 @@ describe('room server', () => {
     expect(a).toMatchObject({ type: 'start', seed: expect.any(Number), startAt: expect.any(Number) })
     expect(a.startAt).toBeGreaterThan(pong.now)
     expect((await join(lobby.code)).reply.message).toBe('The game already started.')
+    expect(lines.filter((line) => / (joined|rejected|started) /.test(line))).toEqual([
+      `[room ${lobby.code}] joined players=2`,
+      `[room ${lobby.code}] rejected reason=Only the host can start.`,
+      `[room ${lobby.code}] started players=2`
+    ])
+    expect(lines.join('\n')).not.toMatch(/Fox|Cat/)
   })
 
   it.each(['bad JSON', 'oversized', 'binary', 'rate'])('drops %s traffic', async (kind) => {

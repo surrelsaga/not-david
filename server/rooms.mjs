@@ -19,11 +19,13 @@ const MAX_ROOMS = 128
 const MAX_BUFFERED_BYTES = 64_000
 const JOIN_COOLDOWN_MS = 1_000
 const MAX_FAILED_JOINS = 5
+const REJECTION_LOG_INTERVAL_MS = 10_000
 
 export function createRoomServer({
   idleMs = ROOM_IDLE_MS, startDelayMs = START_DELAY_MS, socketIdleMs = SOCKET_IDLE_MS,
   maxConnections = MAX_CONNECTIONS, maxRooms = MAX_ROOMS, joinCooldownMs = JOIN_COOLDOWN_MS,
-  minimumEscapeMs = MIN_MATCH_SECONDS * 1000, caughtCooldownMs = CAUGHT_COOLDOWN_MS, maxAlarms = MAX_ALARMS
+  minimumEscapeMs = MIN_MATCH_SECONDS * 1000, caughtCooldownMs = CAUGHT_COOLDOWN_MS, maxAlarms = MAX_ALARMS,
+  log = console.log
 } = {}) {
   const http = createServer((req, res) => {
     const healthy = req.method === 'GET' && req.url === '/health'
@@ -38,6 +40,22 @@ export function createRoomServer({
   sockets.on('error', () => {})
   const rooms = new Map()
   const unattached = new Map()
+  const noRoom = { lastRejection: -Infinity }
+  const logRoom = (room, event) => log(`[room ${room.code}] ${event}`)
+  const logRejection = (room, reason) => {
+    const bucket = room ?? noRoom
+    const now = performance.now()
+    if (now - bucket.lastRejection < REJECTION_LOG_INTERVAL_MS) return
+    bucket.lastRejection = now
+    if (room) logRoom(room, `rejected reason=${reason}`)
+    else log(`rejected reason=${reason}`)
+  }
+  const logMatchEnd = (room) => {
+    const { match } = room
+    if (match.ended || match.standings.some((row) => !row.left && row.escapedAt === undefined)) return
+    match.ended = true
+    logRoom(room, `ended escaped=${match.standings.filter((row) => row.escapedAt !== undefined).length}`)
+  }
   const epoch = Date.now() - performance.now()
   const serverTime = () => Math.floor(epoch + performance.now())
   const send = (socket, message) => {
@@ -55,7 +73,7 @@ export function createRoomServer({
   const broadcast = (room, message, except) => {
     for (const member of room.members) if (member !== except) send(member.socket, message)
   }
-  const log = (room, event, actor, details = {}) => {
+  const broadcastActivity = (room, event, actor, details = {}) => {
     const now = performance.now()
     const recent = room.match.recentLogs
     for (const [key, at] of recent) if (now - at >= 1000) recent.delete(key)
@@ -83,6 +101,7 @@ export function createRoomServer({
   }
 
   sockets.on('connection', (socket) => {
+    log(`connection opened connections=${sockets.clients.size}`)
     const player = { id: randomUUID(), socket, name: '', ready: false }
     let room
     // Start with a small burst allowance and refill it at 30 messages/second.
@@ -91,33 +110,49 @@ export function createRoomServer({
     let lastJoin = -Infinity
     let failedJoins = 0
     unattached.set(socket, lastMessage)
-    const error = (message) => send(socket, { type: 'error', message })
+    const reject = (type, reason, target = room) => {
+      logRejection(target, reason)
+      send(socket, { type, message: reason })
+    }
+    const error = (reason, target) => reject('error', reason, target)
     const leave = () => {
       if (!room) return
       room.members.splice(room.members.indexOf(player), 1)
-      if (!room.members.length) rooms.delete(room.code)
-      else if (room.match) {
+      logRoom(room, `left players=${room.members.length}`)
+      if (room.match) {
         const standing = room.match.standings.find(({ id }) => id === player.id)
         standing.left = true
-        broadcast(room, { type: 'left', playerId: player.id })
-        rank(room)
-        if (standing.escapedAt === undefined && serverTime() >= room.match.startAt) log(room, 'left', player.id)
-        updateLeader(room)
-      } else broadcastLobby(room)
+        logMatchEnd(room)
+        if (room.members.length) {
+          broadcast(room, { type: 'left', playerId: player.id })
+          rank(room)
+          if (standing.escapedAt === undefined && serverTime() >= room.match.startAt) broadcastActivity(room, 'left', player.id)
+          updateLeader(room)
+        }
+      } else if (room.members.length) broadcastLobby(room)
+      if (!room.members.length) {
+        rooms.delete(room.code)
+        logRoom(room, 'closed')
+      }
       room = undefined
       if (socket.readyState === WebSocket.OPEN) unattached.set(socket, performance.now())
     }
     socket.on('close', () => {
       leave()
       unattached.delete(socket)
+      log(`connection closed connections=${sockets.clients.size}`)
     })
-    socket.on('error', () => socket.terminate())
+    socket.on('error', (error) => {
+      if (error.code === 'WS_ERR_UNSUPPORTED_MESSAGE_LENGTH') logRejection(room, 'Message too large.')
+      socket.terminate()
+    })
     socket.on('message', (raw, binary) => {
       const now = performance.now()
       tokens = Math.min(RATE_PER_SECOND, tokens + (now - lastMessage) * RATE_PER_SECOND / 1000)
       lastMessage = now
       const message = tokens >= 1 && !binary && parseClientMessage(raw.toString())
       if (!message) {
+        logRejection(room, tokens < 1 ? 'Message rate exceeded.' : binary ? 'Binary message.' : 'Invalid message.')
         leave()
         socket.terminate()
         return
@@ -135,15 +170,18 @@ export function createRoomServer({
           if (room) return error('Leave your room first.')
           if (message.type === 'create' && rooms.size >= maxRooms) return error('Too many rooms. Try again later.')
           if (message.type === 'join') {
-            if (now - lastJoin < joinCooldownMs) return error('Wait a second before trying again.')
+            if (now - lastJoin < joinCooldownMs) return error('Wait a second before trying again.', rooms.get(message.code))
             lastJoin = now
           }
           const target = message.type === 'create' ? makeRoom(rooms, now) : rooms.get(message.code)
           const problem = !target ? 'Room not found.' : target.match ? 'The game already started.'
             : target.members.length >= MAX_PLAYERS ? 'Room is full.' : undefined
           if (problem) {
-            if (message.type === 'join' && ++failedJoins >= MAX_FAILED_JOINS) return socket.terminate()
-            return error(message.type === 'create' ? 'Try again in a moment.' : problem)
+            if (message.type === 'join' && ++failedJoins >= MAX_FAILED_JOINS) {
+              logRejection(target, problem)
+              return socket.terminate()
+            }
+            return error(message.type === 'create' ? 'Try again in a moment.' : problem, target)
           }
           room = target
           room.active = now
@@ -151,6 +189,7 @@ export function createRoomServer({
           player.name = message.name
           player.ready = false
           room.members.push(player)
+          logRoom(room, `${message.type === 'create' ? 'created' : 'joined'} players=${room.members.length}`)
           broadcastLobby(room)
           return
         }
@@ -191,28 +230,30 @@ export function createRoomServer({
             member.lastCaughtAt = -Infinity
             member.lastFaceAt = -Infinity
           }
+          logRoom(room, `started players=${room.members.length}`)
           broadcast(room, start)
           return
         }
         case 'distract': {
-          const reject = (message) => send(socket, { type: 'distraction-rejected', message })
-          if (!room?.match || serverTime() < room.match.startAt) return reject('The match has not started.')
+          const rejectDistraction = (reason) => reject('distraction-rejected', reason)
+          if (!room?.match || serverTime() < room.match.startAt) return rejectDistraction('The match has not started.')
           const { targetId, kind } = message
           const target = room.members.find(({ id }) => id === targetId)
           const escaped = (id) => room.match.standings.some((row) => row.id === id && row.escapedAt !== undefined)
-          if (escaped(player.id) || player.state?.caught) return reject('You cannot send right now.')
-          if (!target || target === player || escaped(targetId)) return reject('That thief is not in the race.')
+          if (escaped(player.id) || player.state?.caught) return rejectDistraction('You cannot send right now.')
+          if (!target || target === player || escaped(targetId)) return rejectDistraction('That thief is not in the race.')
           const at = serverTime()
-          if (at < target.distractedUntil) return reject('That thief is busy.')
+          if (at < target.distractedUntil) return rejectDistraction('That thief is busy.')
           const targetIsLeader = targetId === room.match.leaderId
-          if (!canAfford(player.bank, kind, targetIsLeader)) return reject('Not enough coins.')
+          if (!canAfford(player.bank, kind, targetIsLeader)) return rejectDistraction('Not enough coins.')
           target.distractedUntil = at + DISTRACTION_MS
           player.bank -= priceFor(kind, targetIsLeader)
           player.state = player.state && { ...player.state, coins: player.bank }
           if (player.state) broadcast(room, { type: 'state', playerId: player.id, state: player.state }, player)
           send(socket, { type: 'distraction-sent', targetId, kind, coins: player.bank })
           broadcast(room, { type: 'distraction', from: player.name, targetId, kind, expiresAt: target.distractedUntil })
-          log(room, 'distract', player.id, { target: targetId, kind })
+          logRoom(room, `distraction sent kind=${kind}`)
+          broadcastActivity(room, 'distract', player.id, { target: targetId, kind })
           updateLeader(room)
           return
         }
@@ -246,13 +287,13 @@ export function createRoomServer({
             if (!state.caught) {
               if (painting && paintingInReach(painting, state)) {
                 player.hasLoot = true
-                if (!player.foundPainting) log(room, 'painting', player.id)
+                if (!player.foundPainting) broadcastActivity(room, 'painting', player.id)
                 player.foundPainting = true
               }
               for (const fake of fakes) {
                 if (player.openedFakes.has(fake) || !paintingInReach(fake, state)) continue
                 player.openedFakes.add(fake)
-                log(room, 'fake', player.id)
+                broadcastActivity(room, 'fake', player.id)
               }
               if (heart && !player.usedHeart && coinInReach(heart, state)) {
                 player.hasHeart = player.usedHeart = true
@@ -269,7 +310,7 @@ export function createRoomServer({
             }
             if (state.caught) {
               player.hasLoot = player.checkpointLoot
-              if (!player.reportedCaught) log(room, 'caught', player.id)
+              if (!player.reportedCaught) broadcastActivity(room, 'caught', player.id)
             }
             player.reportedCaught = state.caught
             if (player.bank !== before) send(socket, { type: 'coins', coins: player.bank })
@@ -279,7 +320,7 @@ export function createRoomServer({
           } else if (standing.escapedAt === undefined && message.type === 'caught') {
             const savedByHeart = player.hasHeart && !player.state?.caught
             player.hasHeart = false
-            if (savedByHeart) log(room, 'heart', player.id)
+            if (savedByHeart) broadcastActivity(room, 'heart', player.id)
             else player.hasLoot = player.checkpointLoot
             if (player.state) {
               player.state = { ...player.state, loot: player.hasLoot, caught: !savedByHeart }
@@ -293,14 +334,16 @@ export function createRoomServer({
           } else if (standing.escapedAt === undefined && message.type === 'escaped') {
             if (!player.hasLoot || !player.state || player.state.caught ||
                 !exitInReach(player.exit, player.state) || at - room.match.startAt < minimumEscapeMs) {
-              return send(socket, { type: 'escape-rejected', message: 'Bring the painting to your exit after 20 seconds.' })
+              return reject('escape-rejected', 'Bring the painting to your exit after 20 seconds.')
             }
             standing.escapedAt = at
             // Keep arrival order even when two messages land in the same millisecond.
             room.match.standings.splice(room.match.standings.indexOf(standing), 1)
             room.match.standings.push(standing)
             rank(room)
-            log(room, 'escaped', player.id)
+            logRoom(room, 'escape accepted')
+            logMatchEnd(room)
+            broadcastActivity(room, 'escaped', player.id)
             updateLeader(room)
           }
           return
@@ -329,7 +372,7 @@ function makeRoom(rooms, now) {
     let code = ''
     for (let i = 0; i < 4; i++) code += ROOM_LETTERS[randomInt(ROOM_LETTERS.length)]
     if (rooms.has(code)) continue
-    const room = { code, members: [], active: now }
+    const room = { code, members: [], active: now, lastRejection: -Infinity }
     rooms.set(code, room)
     return room
   }
