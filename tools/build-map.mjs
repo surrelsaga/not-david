@@ -4,10 +4,10 @@
 // Legend (one char = one 16px tile; object letters sit on the row the feet stand in):
 //   #  solid stone    =  solid furniture   H  ladder   |  non-solid divider column
 //   W  window         L  sconce            B  banner   *  chandelier (all decor)
-//   S  spawn          E  exit           P  painting         C  checkpoint
+//   S  spawn          E  exit           P  real-painting candidate (fixed in lessons)  C  checkpoint
 //   A  match entrance and exit           o  match coin
-//   @  solo spawn and match entrance
-//   F  fixed fake painting
+//   @  Grand Hall solo spawn and match entrance
+//   F  fake-only painting (always placed, never in the real candidate pool)
 //   <  guard looking left               >  guard looking right
 //   b  left-facing blink guard   t  left-facing talk guard   g  left-facing movement-only guard
 //   a  statue, neutral   s  statue, smile   x  statue, scream
@@ -63,7 +63,7 @@ function zone(c, r, dir) {
 
 rows.forEach((row, r) => [...row].forEach((ch, c) => {
   if (ch === '@') {
-    add('spawn', c, r)
+    add('spawn', c, r, { layout: 'grand-hall' })
     add('entrance', c, r)
   }
   else if (ch === 'S') add('spawn', c, r)

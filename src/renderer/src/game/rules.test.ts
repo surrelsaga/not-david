@@ -217,6 +217,7 @@ test('a mummy with open eyes starts gaining suspicion after grace and gets caugh
 })
 
 test('armour ignores blinks and faces, but repeated head movement gets caught', () => {
+  const level = levelFromTiled(map, 1234)
   const armour = level.exhibits.find((e) => e.kind === 'armour')!
   const s = newState(level)
   const guard = guardOver(s, level, armour)!.g
@@ -582,7 +583,7 @@ test('seeded Hall pick-ups stay away from the entrance and never share a light',
 test('different hall seeds change which optional stands appear', () => {
   const positions = (seed: number) => levelFromTiled(map, seed).exhibits.map(({ x, y }) => [x, y])
   expect(positions(1234)).not.toEqual(positions(5678))
-  expect(positions(1234)).toHaveLength(level.exhibits.length + 3)
+  expect(positions(1234)).toHaveLength(level.exhibits.length + 2)
 })
 
 test.each([1234, 1200, 9012])('seed %i has one real painting and two disposable fakes', (seed) => {

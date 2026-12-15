@@ -201,7 +201,11 @@ export class Heist extends Phaser.Scene {
       this.registry.set('hall-seed', seed)
     }
     const room = this.match?.room
-    this.level = levelFromTiled(maps[this.mapKey], seed, room?.players.findIndex(({ id }) => id === room.playerId))
+    const previewEntrance = import.meta.env.DEV && this.devSpawn && this.mapKey === 'hall'
+      ? /(?:^|[,&#])entrance=([0-3])(?=$|[,&])/.exec(location.hash)?.[1] : undefined
+    const playerIndex = room?.players.findIndex(({ id }) => id === room.playerId)
+      ?? (previewEntrance === undefined ? undefined : Number(previewEntrance))
+    this.level = levelFromTiled(maps[this.mapKey], seed, playerIndex)
   }
 
   preload(): void {
@@ -864,7 +868,7 @@ export class Heist extends Phaser.Scene {
       }
     }
     // Dress the open floor beside selected exhibits, clear of plaques and ledges.
-    for (const x of this.mapKey !== 'hall' ? [] : [216, 440, 424, 888]) {
+    for (const x of this.mapKey !== 'hall' ? [] : [280, 440, 424, 888]) {
       const exhibit = level.exhibits.find((item) => item.x === x)!
       const left = exhibit.x + 20
       this.add.image(left, exhibit.y - 12, artKey('ropeSegment')).setOrigin(0)
@@ -878,7 +882,7 @@ export class Heist extends Phaser.Scene {
       if (kind === 'coin') icon.play(animKey('coin', 'spin'))
       return icon
     })
-    if (this.match || this.isMpTutorial) {
+    if (level.entrances || this.isMpTutorial) {
       this.add.text(level.exit.x, level.exit.y - 66, 'Your exit', smallText)
         .setOrigin(0.5, 1).setDepth(11)
     }

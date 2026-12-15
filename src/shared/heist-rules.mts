@@ -306,7 +306,7 @@ export function respawn(s: State, level: Level, rnd = Math.random, tutorial = fa
 }
 
 /** Read a Level from the Tiled JSON written by tools/build-map.mjs (or edited in Tiled). */
-export function levelFromTiled(map: { layers: { name: string; objects?: TiledObject[] }[] }, seed?: number, playerIndex?: number): Level {
+function readMap(map: TiledMap) {
   const objs = map.layers.find((l) => l.name === 'objects')!.objects!
   const prop = (o: TiledObject, k: string) => o.properties?.find((p) => p.name === k)?.value as never
   const pt = (o: TiledObject): Pt => ({ x: o.x, y: o.y })
@@ -327,50 +327,100 @@ export function levelFromTiled(map: { layers: { name: string; objects?: TiledObj
       }
     })
   }
-  if (seed === undefined) return level
-
-  const rnd = seededRandom(seed)
-  const faces: Face[] = ['neutral', 'happy', 'surprise']
-  const face = () => faces[Math.floor(rnd() * faces.length)]
+  const entrances = objs.filter((o) => o.type === 'entrance').map(pt)
   const optional = objs.filter((o) => o.type === 'exhibitSlot').map(pt)
-  const stands = level.exhibits.filter((e) => e.kind !== 'portrait').concat(
-    shuffled(optional, rnd).slice(0, Math.ceil(optional.length / 2)).map((p) => ({ ...p, kind: 'statue' }))
+  const slots: Pickup[] = objs.filter((o) => o.type === 'pickupSlot').map((o) => ({ ...pt(o), kind: prop(o, 'kind') }))
+  return { level, spots, entrances, optional, slots, isHall: objs.some((o) => prop(o, 'layout') === 'grand-hall') }
+}
+
+interface TiledObject { type: string; x: number; y: number; width?: number; height?: number; properties?: { name: string; value: unknown }[] }
+interface TiledMap { layers: { name: string; objects?: TiledObject[] }[] }
+
+const TILE = 16
+// Grand Hall's intended walk runs right to the first ladder, left to the second,
+// then right across the top floor and up the staircase. Shelf coins are accessible
+// from this walk. The floor underneath the balcony is outside it.
+const hallWalks = [
+  { left: 24, right: 936, feet: 608, rise: 32, direction: 1 },
+  { left: 88, right: 936, feet: 416, rise: 64, direction: -1 },
+  { left: 88, right: 552, feet: 208, rise: 0, direction: 1 },
+  { left: 552, right: 648, feet: 176, rise: 0, direction: 1 },
+  { left: 648, right: 744, feet: 144, rise: 0, direction: 1 },
+  { left: 744, right: 936, feet: 112, rise: 0, direction: 1 }
+]
+function routePosition(point: Pt): number {
+  let distance = 0
+  for (const [i, walk] of hallWalks.entries()) {
+    if (point.x >= walk.left && point.x <= walk.right && point.y <= walk.feet && point.y >= walk.feet - walk.rise) {
+      return distance + (walk.direction === 1 ? point.x - walk.left : walk.right - point.x)
+    }
+    distance += walk.right - walk.left + (walk.feet - (hallWalks[i + 1]?.feet ?? walk.feet))
+  }
+  return Infinity
+}
+
+const exhibitFloor = ({ y }: Pt): number => y > 500 ? 0 : y > 300 ? 1 : 2
+const byRoute = (a: Pt, b: Pt): number => routePosition(a) - routePosition(b)
+
+function prepareHall(data: ReturnType<typeof readMap>) {
+  const { level, entrances, slots, spots } = data
+  const coins = slots.filter(({ kind }) => kind === 'coin')
+  const pickups = (['heart', 'speed', 'invisibility'] as const).map((kind) =>
+    slots.filter((slot) => slot.kind === kind)
   )
-  const floors = new Map<number, Exhibit[]>()
-  for (const stand of stands) {
-    // Use the guard's zone bottom so stands on raised platforms count on the same floor.
-    const zone = level.guards.find((g) => inRect(g.zone, stand))?.zone
-    const floor = zone ? zone.y + zone.h : stand.y
-    const exhibits = floors.get(floor) ?? []
-    exhibits.push({ ...stand, kind: 'statue', face: face() })
-    floors.set(floor, exhibits)
+  const doors = [...entrances, level.spawn, level.exit]
+  const candidates = spots.filter((spot) => exhibitFloor(spot) === 2
+    && Number.isFinite(routePosition(spot)) && level.fakes!.every((fake) => byRoute(fake, spot) < 0))
+  // Shadow entry and exit points bound the open walks. The climb between them is covered.
+  const ladderSpans = level.shadows.flatMap(({ x, y, w, h }) => {
+    const stops = hallWalks.slice(0, 3).flatMap(({ feet }) =>
+      feet > y && feet <= y + h ? [routePosition({ x: x + w / 2, y: feet })] : []
+    ).filter(Number.isFinite).sort((a, b) => a - b)
+    return stops.length === 2 ? [{ start: stops[0], end: stops[1] }] : []
+  })
+  const firstDoor = Math.min(...doors.map(routePosition))
+  return { ...data, candidates, coins, pickups, doors, ladderSpans, firstDoor }
+}
+type Hall = ReturnType<typeof prepareHall>
+const halls = new WeakMap<TiledMap, Hall>()
+
+function generateHall(hall: Hall, seed: number): Level {
+  const { level, candidates, optional } = hall
+  const rnd = seededRandom(seed)
+  const painting = candidates[Math.floor(rnd() * candidates.length)]
+  const exhibits: Exhibit[] = level.exhibits.map((exhibit) => ({ ...exhibit }))
+  for (const point of shuffled(optional, rnd).slice(0, Math.ceil(optional.length / 2))) {
+    exhibits.push({ ...point, kind: 'statue' })
   }
-  const specials = ['mummy', 'armour'] as const
-  const assignSpecial = (stand: Exhibit, kind: typeof specials[number]) => {
-    stand.kind = kind
-    delete stand.face
-  }
-  const allStands = [...floors.values()].flat()
-  for (const exhibits of floors.values()) {
-    const candidates = shuffled(exhibits, rnd)
-    for (const [i, kind] of specials.entries()) {
-      if (i < Math.floor(exhibits.length / 2) && rnd() < 0.65) assignSpecial(candidates[i], kind)
+
+  const firstMummy = exhibits.filter(({ kind }) => kind === 'mummy').sort(byRoute)[0]
+  if (firstMummy && painting) {
+    const regular = exhibits.filter(({ kind }) => kind === 'statue')
+    const eligible = shuffled(regular.filter((exhibit) =>
+      byRoute(firstMummy, exhibit) < 0 && byRoute(exhibit, painting) < 0 &&
+      regular.some((other) => other !== exhibit && exhibitFloor(other) === exhibitFloor(exhibit))
+    ), rnd)
+    const firstArmour = eligible[0]
+    if (firstArmour) {
+      firstArmour.kind = 'armour'
+      const secondArmour = eligible.find((exhibit) => exhibitFloor(exhibit) !== exhibitFloor(firstArmour))
+      if (secondArmour && rnd() < 0.45) secondArmour.kind = 'armour'
     }
   }
-  for (const kind of specials) {
-    if (allStands.some((stand) => stand.kind === kind)) continue
-    const candidate = shuffled(allStands.filter((stand) => stand.kind === 'statue'), rnd)[0]
-    if (candidate) assignSpecial(candidate, kind)
-  }
 
-  const [painting, ...fakes] = shuffled(spots, rnd)
-  const slots: Pickup[] = objs.filter((o) => o.type === 'pickupSlot')
-    .map((o) => ({ ...pt(o), kind: prop(o, 'kind') }))
+  const faces = shuffled(exhibits.filter(({ kind }) => kind === 'statue' || kind === 'portrait'), rnd)
+  for (const [i, exhibit] of faces.entries()) {
+    exhibit.face = i === 0 ? 'happy' : i === 1 ? 'surprise' : rnd() < 0.5 ? 'happy' : 'surprise'
+  }
+  for (const exhibit of exhibits) {
+    if (exhibit.kind === 'mummy' || exhibit.kind === 'armour') delete exhibit.face
+  }
+  if (faces.length > 2 && rnd() < 0.5) faces[2].face = 'neutral'
+
   const pickups: Pickup[] = []
   const occupied = new Set<GuardDef>()
-  for (const kind of ['heart', 'speed', 'invisibility'] as const) {
-    const options = shuffled(slots.filter((slot) => slot.kind === kind), rnd)
-    for (const slot of options) {
+  for (const options of hall.pickups) {
+    for (const slot of shuffled(options, rnd)) {
       const zones = level.guards.filter((guard) => inRect(guard.zone, slot))
       if (zones.some((zone) => occupied.has(zone))) continue
       pickups.push(slot)
@@ -378,12 +428,92 @@ export function levelFromTiled(map: { layers: { name: string; objects?: TiledObj
       break
     }
   }
-  const portraits: Exhibit[] = level.exhibits.filter((e) => e.kind === 'portrait').map((e) => ({ ...e, face: face() }))
-  if (playerIndex !== undefined) {
-    level.entrances = objs.filter((o) => o.type === 'entrance').map(pt)
-    level.spawn = level.exit = level.entrances[playerIndex]
-    pickups.splice(0, pickups.length, ...pickups.filter((p) => p.kind === 'heart'), ...slots.filter((p) => p.kind === 'coin'))
-  }
-  return { ...level, seed, painting, fakes, pickups, exhibits: portraits.concat(allStands) }
+  return { ...level, painting, exhibits, pickups }
 }
-interface TiledObject { type: string; x: number; y: number; width?: number; height?: number; properties?: { name: string; value: unknown }[] }
+
+export const HALL_LAYOUT_RULES = ['paintings', 'entry', 'cover', 'specials', 'faces', 'multiplayer', 'pickups'] as const
+
+type HallRule = typeof HALL_LAYOUT_RULES[number]
+
+function hallFailures(hall: Hall, level: Level): HallRule[] {
+  const { painting, fakes, exhibits, pickups } = level
+  const end = painting ? routePosition(painting) : Infinity
+  const failed: HallRule[] = []
+  if (!painting || exhibitFloor(painting) !== 2 || !Number.isFinite(end) || fakes?.length !== 2
+    || !fakes.every((fake) => routePosition(fake) < end)
+    || fakes.filter((fake) => exhibitFloor(fake) === 2).length !== 1
+    || fakes.filter((fake) => exhibitFloor(fake) === 1).length !== 1) failed.push('paintings')
+  if (exhibits.some((exhibit) => exhibit.kind !== 'portrait' && tooClose(exhibit))
+    || pickups?.some(tooClose) || hall.coins.some(tooClose)) failed.push('entry')
+
+  function tooClose(point: Pt): boolean {
+    return hall.doors.some((door) => (point.x - door.x) ** 2 + (point.y - door.y) ** 2 < (12 * TILE) ** 2)
+  }
+
+  const stops = [...hall.ladderSpans.flatMap(({ start, end }) => [start, end]), ...exhibits.map(routePosition), end]
+    .filter((distance) => distance <= end && Number.isFinite(distance)).sort((a, b) => a - b)
+  const start = hall.firstDoor
+  let previous = start
+  for (const stop of stops) {
+    // Walking segments include jumps across pits. On the approach from a door
+    // and at the objective, the exhibit's reachable edge bounds the open stretch.
+    const ladder = hall.ladderSpans.some(({ start, end }) => start === previous && end === stop)
+    const reach = previous === start || stop === end ? TUNE.reach : 0
+    if (!ladder && stop - previous - reach > 15 * TILE) { failed.push('cover'); break }
+    previous = stop
+  }
+
+  let statueFloors = 0, mummies = 0, armours = 0, happy = 0, surprise = 0, neutral = 0
+  let firstMummy = Infinity, firstArmour = Infinity, specialOffRoute = false
+  for (const exhibit of exhibits) {
+    if (exhibit.kind === 'statue') statueFloors |= 1 << exhibitFloor(exhibit)
+    if (exhibit.kind === 'mummy' || exhibit.kind === 'armour') {
+      const at = routePosition(exhibit)
+      if (at >= end) specialOffRoute = true
+      if (exhibit.kind === 'mummy') { mummies++; firstMummy = Math.min(firstMummy, at) }
+      else { armours++; firstArmour = Math.min(firstArmour, at) }
+    }
+    if (exhibit.face === 'happy') happy++
+    if (exhibit.face === 'surprise') surprise++
+    if (exhibit.face === 'neutral') neutral++
+  }
+  if (statueFloors !== 7 || !mummies || !armours || specialOffRoute || firstArmour <= firstMummy) failed.push('specials')
+  if (!happy || !surprise || neutral > 1) failed.push('faces')
+
+  const distances = hall.entrances.map((entry) => end - routePosition(entry))
+  if (distances.length !== 4 || Math.max(...distances) - Math.min(...distances) > Math.min(...distances) * 0.05
+    || hall.coins.filter((coin) => routePosition(coin) < end).length < 10) failed.push('multiplayer')
+  if (pickups?.length !== 3 || pickups.some((pickup) => routePosition(pickup) >= end
+    || exhibitFloor(pickup) !== (pickup.kind === 'speed' ? 0 : pickup.kind === 'heart' ? 1 : 2))) failed.push('pickups')
+
+  return failed
+}
+
+/** Read a Level from the Tiled JSON written by tools/build-map.mjs (or edited in Tiled). */
+export function levelFromTiled(
+  map: TiledMap, seed?: number, playerIndex?: number,
+  onAttempt?: (k: number, failedRules: readonly HallRule[]) => void
+): Level {
+  if (seed === undefined) return readMap(map).level
+  let hall = halls.get(map)
+  if (!hall) {
+    const data = readMap(map)
+    if (!data.isHall) return { ...data.level, seed }
+    hall = prepareHall(data)
+    halls.set(map, hall)
+  }
+
+  for (let k = 0; k <= 31; k++) {
+    const level = generateHall(hall, seed + k * 100003)
+    const failures = hallFailures(hall, level)
+    onAttempt?.(k, failures)
+    if (failures.length) continue
+    if (playerIndex !== undefined) {
+      const entry = hall.entrances[playerIndex]
+      return { ...level, seed, spawn: entry, exit: entry, entrances: hall.entrances,
+        pickups: level.pickups!.filter(({ kind }) => kind === 'heart').concat(hall.coins) }
+    }
+    return { ...level, seed }
+  }
+  throw new Error(`Grand Hall could not generate a valid layout for seed ${seed}`)
+}

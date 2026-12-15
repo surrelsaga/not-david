@@ -143,8 +143,9 @@ export function drawEnvironment(scene: Phaser.Scene, plan: Plan, level: Level, v
     }
   })
   const exit = level.exit
-  prop('door', exit.x - 22, exit.y - 66, 44, 66)
-  lamps.push({ x: exit.x, y: exit.y - 40, radius: 31 })
+  const doorLeft = Math.max(T, exit.x - 22)
+  prop('door', doorLeft, exit.y - 66, 44, 66)
+  lamps.push({ x: doorLeft + 22, y: exit.y - 40, radius: 31 })
 
   // Deep reveals anchor the freestanding columns and ladder wells in the architecture.
   for (const shaft of level.shadows) {
