@@ -5,7 +5,7 @@ import { W, H, SCALE } from './scenes'
 import { FONT } from './art/font'
 import { drawMuseumPanel } from './art/panel'
 import { hex, PAL } from './art/palette'
-import { camera, signals, type HeadPose } from './signals'
+import { camera, restartCamera, signals, type HeadPose } from './signals'
 import { validationMessage } from './signals/messages'
 
 const FIT_MS = 8000
@@ -32,7 +32,10 @@ export class Fitting extends Phaser.Scene {
     this.samples = 0
     this.total = { x: 0, y: 0, size: 0 }
     this.fitted = false
+    this.input.keyboard!.on('keydown-SPACE', restartCamera)
+    this.events.once('shutdown', () => this.input.keyboard?.off('keydown-SPACE', restartCamera))
     this.enter = this.input.keyboard!.addKey('ENTER')
+    this.events.once('shutdown', () => this.input.keyboard?.clearCaptures())
 
     const center = W / 2
     const title = { ...TEXT, fontSize: `${96 / SCALE}px` }
@@ -54,7 +57,7 @@ export class Fitting extends Phaser.Scene {
 
   private continue(): void {
     if (this.next !== 'multiplayer') {
-      this.scene.start('Heist')
+      this.scene.start('Heist', {})
     } else if (!tutorialDone(this)) {
       this.scene.start('Heist', { map: 'tutorial', returnToMultiplayer: true })
     } else {
@@ -80,7 +83,7 @@ export class Fitting extends Phaser.Scene {
       return
     }
     if (signals.validationCode !== 0 || !head) {
-      this.showStatus(validationMessage(signals.validationCode, signals.validationHint) || validationMessage(1, ''))
+      this.showStatus(validationMessage(signals.validationCode || 1))
       return
     }
 

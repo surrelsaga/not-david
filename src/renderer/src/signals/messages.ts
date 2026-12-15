@@ -4,13 +4,21 @@ const cameraMessages: Partial<Record<number, string>> = {
   3: 'Centre your face.',
   5: 'Too dark.',
   6: 'Too bright.',
+  10: 'Adjusting camera…',
+  11: 'Camera is running slow.\nMore light usually helps.',
   12: 'Hold still.',
   13: 'Move back.',
   14: 'Come closer.',
+  15: 'Lower your face in the frame.',
+  16: 'Raise your face in the frame.',
   17: 'Look at the screen.'
 }
 
-export function validationMessage(code: number, hint: string): string {
+export function validationMessage(code: number): string {
   if (code === 0) return ''
-  return cameraMessages[code] ?? (hint.trim() || 'Adjust your camera and try again.')
+  return cameraMessages[code] ?? 'Adjust your camera and try again.'
+}
+
+export function facePresent(ready: boolean, validationCode: number): boolean {
+  return ready && validationCode !== 1 // kNoFaceFound
 }

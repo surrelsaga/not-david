@@ -24,7 +24,7 @@ export class Settings extends Phaser.Scene {
 
     let replay = false
     const close = () => {
-      if (inMatch) {
+      if (inMatch || (heist?.away && !replay)) {
         heist!.input.keyboard!.resetKeys()
         this.scene.stop()
         return

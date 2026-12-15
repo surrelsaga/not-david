@@ -9,13 +9,12 @@ const session = createSignalSession()
 let sdk: SmartSpectraSDK | undefined
 let started: Promise<void> | undefined
 let stopping: Promise<void> | undefined
-let requested = false
+let requestId = 0
 
 export const sdkSignals: Signals = {
   ready: false,
   source: null,
   validationCode: ValidationCode.kOk,
-  validationHint: '',
   get blinkCount() { return session.face.blinkCount },
   get eyesClosed() { return session.face.bothEyesClosed },
   get talking() { return session.face.talking },
@@ -44,7 +43,7 @@ function clearSession(): void {
   started = undefined
 }
 
-async function connect(onCameraEnded: () => void, onCameraReady: () => void): Promise<void> {
+async function connect(onCameraEnded: (manualRestart: boolean) => void, onCameraReady: () => void): Promise<void> {
   const apiKey = import.meta.env.RENDERER_VITE_PRESAGE_API_KEY
   const instance = new SmartSpectraSDK({
     apiKey,
@@ -57,7 +56,7 @@ async function connect(onCameraEnded: () => void, onCameraReady: () => void): Pr
   const endIfCurrent = (reason: string) => {
     if (!isCurrent()) return
     console.warn('[sdk] camera ended:', reason)
-    onCameraEnded()
+    onCameraEnded(false)
   }
 
   instance.on('processingStatus', (status) => {
@@ -81,10 +80,9 @@ async function connect(onCameraEnded: () => void, onCameraReady: () => void): Pr
     const settings = track?.getSettings()
     frame = { w: settings?.width || DEFAULT_FRAME.w, h: settings?.height || DEFAULT_FRAME.h }
   })
-  instance.on('validationStatus', (code, _timestamp, hint) => {
+  instance.on('validationStatus', (code) => {
     if (!isCurrent()) return
     sdkSignals.validationCode = code
-    sdkSignals.validationHint = code === ValidationCode.kOk ? '' : hint
   })
   instance.on('metrics', (buffer) => {
     if (!isCurrent()) return
@@ -97,9 +95,13 @@ async function connect(onCameraEnded: () => void, onCameraReady: () => void): Pr
     }
   })
   instance.on('error', (code) => {
+    // The terminal reason can arrive after kStopping. The attempt owner filters stale callbacks.
+    if (code === SmartSpectraErrorCode.kSustainedLowFrameRate) {
+      onCameraEnded(true)
+      return
+    }
     if (!isCurrent()) return
-    if (code === SmartSpectraErrorCode.kInputUnavailable || code === SmartSpectraErrorCode.kProcessingFailed ||
-        code === SmartSpectraErrorCode.kSustainedLowFrameRate) {
+    if (code === SmartSpectraErrorCode.kInputUnavailable || code === SmartSpectraErrorCode.kProcessingFailed) {
       endIfCurrent(`SDK error ${code}`)
     } else {
       console.warn('[sdk] error:', code)
@@ -109,10 +111,10 @@ async function connect(onCameraEnded: () => void, onCameraReady: () => void): Pr
   await instance.start()
 }
 
-export function startSdk(onCameraEnded: () => void, onCameraReady: () => void): Promise<void> {
-  requested = true
+export function startSdk(onCameraEnded: (manualRestart: boolean) => void, onCameraReady: () => void): Promise<void> {
+  const id = ++requestId
   if (stopping) {
-    const restart = () => requested ? startSdk(onCameraEnded, onCameraReady) : undefined
+    const restart = () => id === requestId ? startSdk(onCameraEnded, onCameraReady) : undefined
     return stopping.then(restart, restart)
   }
   started ??= connect(onCameraEnded, onCameraReady).catch((error: unknown) => {
@@ -123,7 +125,7 @@ export function startSdk(onCameraEnded: () => void, onCameraReady: () => void): 
 }
 
 export function stopSdk(): Promise<void> {
-  requested = false
+  requestId++
   if (stopping) return stopping
   if (!started) return Promise.resolve()
 

@@ -91,6 +91,7 @@ export function distractionShop(
 
   return {
     open, close,
+    get isOpen() { return panel.visible },
     update() {
       if (!panel.visible) return
       heading.setText(choice ? 'Pick a thief' : 'Distractions')

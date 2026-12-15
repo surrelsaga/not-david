@@ -7,7 +7,7 @@ import { hex, PAL } from './art/palette'
 import { localHeadTexture, sourceSize, updateFace } from './face/texture'
 import { GUIDE_H, GUIDE_W, PREVIEW_H, PREVIEW_W, ScanFx } from './scan-fx'
 import { H, SCALE, W } from './scenes'
-import { camera, signals } from './signals'
+import { camera, restartCamera, signals } from './signals'
 import { validationMessage } from './signals/messages'
 import { randomThiefName } from './thief-name'
 
@@ -173,11 +173,11 @@ export class Scan extends Phaser.Scene {
     const h = size ? size.h * scale : 0
 
     const head = signals.head
-    const problem = validationMessage(signals.validationCode, signals.validationHint)
+    const problem = validationMessage(signals.validationCode)
     const ready = signals.ready && scale > 0
     const fit =
       ready &&
-      !problem &&
+      signals.validationCode === 0 &&
       !!head &&
       head.size >= 0.18 &&
       head.size <= 0.45 &&
@@ -363,8 +363,10 @@ export class Scan extends Phaser.Scene {
       this.nameEntry.blur()
       return
     }
-    const starts = event.key === 'Enter' || (event.key === ' ' && document.activeElement !== this.nameEntry)
-    if (starts && !event.repeat) this.startIfReady()
+    if (event.repeat) return
+    const space = event.key === ' ' && document.activeElement !== this.nameEntry
+    if (space && camera.message) restartCamera()
+    else if (space || event.key === 'Enter') this.startIfReady()
   }
 
   private startIfReady(): void {

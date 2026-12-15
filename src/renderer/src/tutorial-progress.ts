@@ -23,6 +23,6 @@ export function setTutorialDone(scene: Phaser.Scene, done: boolean, multiplayer 
 }
 
 export function openMultiplayer(scene: Phaser.Scene): void {
-  if (tutorialDone(scene, true)) scene.scene.start('Multiplayer')
+  if (tutorialDone(scene, true)) scene.scene.start('Multiplayer', {})
   else scene.scene.start('Heist', { map: 'tutorialMp' })
 }

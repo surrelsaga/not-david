@@ -59,8 +59,9 @@ export interface Input extends Pt { // player feet position
   talkStarted: boolean
   face: Face | null // strongest expression, if above threshold
   canEscape?: boolean
-  cameraRestarting?: boolean
-  faceOk: boolean // validationCode === 0
+  away?: boolean
+  cameraStarting?: boolean
+  faceOk: boolean // a face is detected, even if the camera reports a warning
 }
 
 export type Event = 'blink' | 'head' | 'talk' | 'wrongFace' | 'lostFace' | 'eyesOpen' | 'autoBlink' | 'doubleTake' | 'loot' | 'phew' | 'checkpoint' | 'fake' | 'heartUsed' | PickupKind
@@ -75,7 +76,7 @@ export const newState = (level: Level, rnd = Math.random) => ({
   guards: level.guards.map(() => newGuard(rnd)),
   seed: level.seed, openedFakes: new Set<Pt>(), usedPickups: new Set<Pickup>(),
   hearts: 0, speed: 0, invisibility: 0, coins: 0,
-  loot: false, sus: 0, dry: 0, peak: 0, blinks: 0, catches: 0, time: 0, paused: false,
+  loot: false, sus: 0, dry: 0, peak: 0, blinks: 0, catches: 0, time: 0,
   checkpoint: { ...level.spawn, loot: false },
   over: null as null | 'caught' | 'escaped', reason: ''
 })
@@ -151,20 +152,17 @@ function tickGuard(g: Guard, dt: number, rnd: () => number, warning = TUNE.warn)
 /** Advance one tick. Mutates `s`, returns what happened (for HUD labels). */
 export function step(s: State, level: Level, inp: Input, dt: number, rnd = Math.random, tutorialFromX?: number): Event[] {
   const ev: Event[] = []
-  if (s.over) return ev
+  if (s.over || (inp.away && !level.entrances)) return ev
   if (level.entrances) s.invisibility = Math.max(0, s.invisibility - dt)
   const watcher = s.invisibility > 0 ? undefined : guardOver(s, level, inp)
   const lit = watcher?.g.phase === 'watch' ? watcher : undefined
-  // Solo pauses if the guard is watching and the face is lost.
-  s.paused = !level.entrances && !!lit && !inp.faceOk
-  if (s.paused) return ev
-
   s.time += dt
   s.speed = Math.max(0, s.speed - dt)
   if (!level.entrances) s.invisibility = Math.max(0, s.invisibility - dt)
-  if (inp.blink) s.dry = 0
   const wasWatching = s.guards.map((g) => g.phase === 'watch')
   if (!level.entrances) s.guards.forEach((g, i) => tickGuard(g, dt, rnd, level.guards[i].warning))
+
+  if (inp.blink) s.dry = 0
   if (s.sus >= 85 && s.guards.some((g, i) => wasWatching[i] && g.phase === 'away')) ev.push('phew')
 
   if (level.painting && !s.loot && paintingInReach(level.painting, inp)) { s.loot = true; ev.push('loot') }
@@ -203,7 +201,8 @@ export function step(s: State, level: Level, inp: Input, dt: number, rnd = Math.
     const litTime = level.entrances ? Math.min(dt, g.watchT) : dt
     const afterGrace = level.entrances ? Math.min(dt, Math.max(0, g.watchT - TUNE.grace)) : dt
     if (!inp.faceOk) {
-      if (!inp.cameraRestarting && afterGrace > 0) bump(TUNE.lostFacePerSec * afterGrace, 'Your face left the camera.\nStay in frame.', 'lostFace')
+      const lostTime = Math.min(dt, Math.max(0, g.watchT - TUNE.grace))
+      if (lostTime > 0 && (level.entrances || !inp.cameraStarting)) bump(TUNE.lostFacePerSec * lostTime, 'Your face left the camera.\nStay in frame.', 'lostFace')
     } else {
       const mummy = ex.kind === 'mummy', armour = ex.kind === 'armour'
       const checksBlink = !mummy && !armour && checks.includes('blink')
@@ -265,7 +264,7 @@ export function step(s: State, level: Level, inp: Input, dt: number, rnd = Math.
 
 function resetGuards(s: State, level: Level, rnd: () => number): void {
   if (!level.entrances) s.guards = level.guards.map(() => newGuard(rnd))
-  Object.assign(s, { sus: 0, dry: 0, over: null, reason: '', paused: false })
+  Object.assign(s, { sus: 0, dry: 0, over: null, reason: '' })
 }
 
 function matchRecovery(s: State, level: Level, at: Pt): number {
