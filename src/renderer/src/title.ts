@@ -52,12 +52,12 @@ export class Title extends Phaser.Scene {
     const menu = menuRows(this, 35, 78, 187, 24, [
       { label: 'Solo', action: () => {
         if (!agreed) { flashBox(); return }
-        startSignals(() => endFaceSession(this.game))
+        startSignals()
         this.scene.start('Story')
       } },
       { label: 'Multiplayer', action: () => {
         if (!agreed) { flashBox(); return }
-        startSignals(() => endFaceSession(this.game))
+        startSignals()
         this.scene.start('Scan', { next: 'multiplayer' })
       } },
       { label: 'Settings', action: () => { this.scene.pause(); this.scene.launch('Settings', { from: 'Title' }) } },

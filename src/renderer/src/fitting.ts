@@ -5,7 +5,7 @@ import { W, H, SCALE } from './scenes'
 import { FONT } from './art/font'
 import { drawMuseumPanel } from './art/panel'
 import { hex, PAL } from './art/palette'
-import { signals, type HeadPose } from './signals'
+import { camera, signals, type HeadPose } from './signals'
 import { validationMessage } from './signals/messages'
 
 const FIT_MS = 8000
@@ -76,7 +76,7 @@ export class Fitting extends Phaser.Scene {
     if (this.fitted) return
 
     if (!signals.ready) {
-      this.showStatus('Starting camera…')
+      this.showStatus(camera.message || 'Starting camera…')
       return
     }
     if (signals.validationCode !== 0 || !head) {

@@ -639,15 +639,37 @@ test('a used pick-up stays gone after a lantern reset and returns in a fresh run
   expect(step(newState(hall), hall, position, 0.01)).toContain('speed')
 })
 
-test('in a match, losing the face while lit adds no suspicion but moving still gets you caught', () => {
+test('in a match, a lost face adds suspicion while lit and moving still catches immediately', () => {
   const mLevel = levelFromTiled(map, 1234, 0)
   const s = newState(mLevel)
   const stand = mLevel.exhibits.find((e) => e.kind === 'statue' && e.face)!
   const gi = mLevel.guards.findIndex((g) => inRect(g.zone, stand))
   s.guards[gi] = { phase: 'watch', phaseLeft: 99, watchT: 5, doubled: true }
   for (let i = 0; i < 30; i++) step(s, mLevel, { ...idle, ...stand, face: null, blink: true, headMoved: true, faceOk: false }, 0.1)
-  expect(s.sus).toBe(0)
+  expect(s.sus).toBeCloseTo(45)
+  expect(s.paused).toBe(false)
   expect(s.over).toBe(null)
   step(s, mLevel, { ...idle, ...stand, moving: true, faceOk: false }, 0.1)
   expect(s.over).toBe('caught')
+})
+
+test('match lost face accrues at 15 per lit second after the watch grace', () => {
+  const level = levelFromTiled(map, 1234, 0)
+  const s = newState(level)
+  const stand = level.exhibits.find((e) => e.kind === 'statue' && e.face)!
+  const gi = level.guards.findIndex((g) => inRect(g.zone, stand))
+  const guard = s.guards[gi] = { phase: 'watch', phaseLeft: 99, watchT: TUNE.grace / 2, doubled: true }
+  const input = { ...idle, ...stand, faceOk: false }
+  expect(step(s, level, input, TUNE.grace / 2)).not.toContain('lostFace')
+  expect(s.sus).toBe(0)
+  guard.watchT = TUNE.grace + 0.1
+  expect(step(s, level, input, 0.2)).toContain('lostFace')
+  expect(s.sus).toBeCloseTo(1.5)
+  guard.watchT += 6.5
+  step(s, level, input, 6.5)
+  expect(s.sus).toBeCloseTo(99)
+  guard.watchT += 0.07
+  step(s, level, input, 0.07)
+  expect(s.over).toBe('caught')
+  expect(s.reason).toBe('Your face left the camera.\nStay in frame.')
 })

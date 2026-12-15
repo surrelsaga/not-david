@@ -4,10 +4,10 @@ import { artKey, preloadActors } from './art/actors'
 import { FONT } from './art/font'
 import { drawMuseumPanel } from './art/panel'
 import { hex, PAL } from './art/palette'
-import { sourceSize, updateFace } from './face/texture'
+import { localHeadTexture, sourceSize, updateFace } from './face/texture'
 import { GUIDE_H, GUIDE_W, PREVIEW_H, PREVIEW_W, ScanFx } from './scan-fx'
 import { H, SCALE, W } from './scenes'
-import { signals } from './signals'
+import { camera, signals } from './signals'
 import { validationMessage } from './signals/messages'
 import { randomThiefName } from './thief-name'
 
@@ -40,6 +40,7 @@ export class Scan extends Phaser.Scene {
   private fx!: ScanFx
   private previewSource: typeof signals.source = null
   private status!: Phaser.GameObjects.Text
+  private portrait!: Phaser.GameObjects.Image
   private nameEntry!: HTMLInputElement
   private devilIcon!: Phaser.GameObjects.Image
   private plaqueName!: Phaser.GameObjects.Text
@@ -95,7 +96,7 @@ export class Scan extends Phaser.Scene {
 
     this.add.text(PORTRAIT_X, 58, 'This is you:', textStyle(3, { color: hex(PAL.marble3) })).setOrigin(0.5)
     updateFace(this.game, 'skin', this.time.now)
-    this.add.image(PORTRAIT_X, PORTRAIT_Y, 'face').setDisplaySize(48, 60)
+    this.portrait = this.add.image(PORTRAIT_X, PORTRAIT_Y, localHeadTexture()).setDisplaySize(48, 60)
     this.plaqueName = this.add.text(PORTRAIT_X, 178, '???', textStyle(2, { color: hex(PAL.gold3) })).setOrigin(0.5)
 
     this.status = this.add
@@ -147,6 +148,8 @@ export class Scan extends Phaser.Scene {
   update(): void {
     const now = this.time.now
     updateFace(this.game, 'skin', now)
+    const texture = localHeadTexture()
+    if (this.portrait.texture.key !== texture) this.portrait.setTexture(texture).setDisplaySize(48, 60)
 
     const source = signals.source
     if (source !== this.previewSource) {
@@ -205,7 +208,7 @@ export class Scan extends Phaser.Scene {
       now
     })
 
-    const status = problem || (!ready ? 'Accessing camera...' : fit ? 'Got you.' : 'Fit your face in the oval')
+    const status = camera.message || problem || (!ready ? 'Accessing camera...' : fit ? 'Got you.' : 'Fit your face in the oval')
     const statusColor = hex(problem ? PAL.red2 : !ready ? PAL.moon1 : fit ? PAL.gold2 : PAL.marble4)
     if (this.status.text !== status) this.status.setText(status)
     if (this.status.style.color !== statusColor) this.status.setColor(statusColor)

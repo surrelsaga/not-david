@@ -379,7 +379,7 @@ export class Multiplayer extends Phaser.Scene {
       } else if (message.type === 'start' && this.lobby) {
         this.match = new Match(socket, this.lobby, message, this.clockOffset)
         this.deadline = message.startAt - this.clockOffset
-        startSignals(() => endFaceSession(this.game))
+        startSignals()
         this.draw(true)
       }
     }

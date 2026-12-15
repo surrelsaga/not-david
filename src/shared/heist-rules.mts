@@ -42,7 +42,7 @@ function shuffled<T>(items: T[], rnd: () => number): T[] {
 
 export const TUNE = {
   away: [2.2, 4.2], warn: 1, watch: [2, 3.8], doubleTake: 2, grace: 0.3,
-  blink: 14, head: 20, armourHead: 45, eyesOpenPerSec: 40, talk: 38, wrongFacePerSec: 32,
+  blink: 14, head: 20, armourHead: 45, eyesOpenPerSec: 40, talk: 38, wrongFacePerSec: 32, lostFacePerSec: 15,
   drainPerSec: 6, dryPerSec: 26, dryRecoverPerSec: 30,
   doubleTakeAt: 50, exprThreshold: 50, reach: 18, plinthHeight: 14, exitReach: 10
 }
@@ -62,7 +62,7 @@ export interface Input extends Pt { // player feet position
   faceOk: boolean // validationCode === 0
 }
 
-export type Event = 'blink' | 'head' | 'talk' | 'wrongFace' | 'eyesOpen' | 'autoBlink' | 'doubleTake' | 'loot' | 'phew' | 'checkpoint' | 'fake' | 'heartUsed' | PickupKind
+export type Event = 'blink' | 'head' | 'talk' | 'wrongFace' | 'lostFace' | 'eyesOpen' | 'autoBlink' | 'doubleTake' | 'loot' | 'phew' | 'checkpoint' | 'fake' | 'heartUsed' | PickupKind
 
 const rand = ([a, b]: number[], rnd: () => number): number => a + (b - a) * rnd()
 export interface Guard { phase: Phase; phaseLeft: number; watchT: number; doubled: boolean; watchStart?: number }
@@ -154,7 +154,7 @@ export function step(s: State, level: Level, inp: Input, dt: number, rnd = Math.
   if (level.entrances) s.invisibility = Math.max(0, s.invisibility - dt)
   const watcher = s.invisibility > 0 ? undefined : guardOver(s, level, inp)
   const lit = watcher?.g.phase === 'watch' ? watcher : undefined
-  // Fairness: losing the face while lit pauses everything and never counts against you.
+  // Solo pauses if the guard is watching and the face is lost.
   s.paused = !level.entrances && !!lit && !inp.faceOk
   if (s.paused) return ev
 
@@ -198,30 +198,32 @@ export function step(s: State, level: Level, inp: Input, dt: number, rnd = Math.
       caught(s, level, inp, why, ev, rnd)
       return ev
     }
-    // Match fairness: the shared clock can't pause, so a lost face while lit only skips the face checks.
-    if (!inp.faceOk) return ev
     const bump = (n: number, why: string, e: Event): void => { s.sus = Math.min(100, s.sus + n); s.reason = why; ev.push(e) }
     const litTime = level.entrances ? Math.min(dt, g.watchT) : dt
     const afterGrace = level.entrances ? Math.min(dt, Math.max(0, g.watchT - TUNE.grace)) : dt
-    const mummy = ex.kind === 'mummy', armour = ex.kind === 'armour'
-    const checksBlink = !mummy && !armour && checks.includes('blink')
-    if (checksBlink && inp.blink) { s.blinks++; bump(TUNE.blink, 'You blinked.\nBlink only when the light is off.', 'blink') }
-    if (inp.headMoved && (armour || checks.includes('head'))) {
-      bump(armour ? TUNE.armourHead : TUNE.head,
-        armour ? 'Your armour rattled.\nKeep your head still.' : 'You moved your head.\nKeep your head still.', 'head')
-    }
-    if (checks.includes('talk') && inp.talkStarted) bump(TUNE.talk, 'You talked.\nKeep your mouth closed.', 'talk')
-    if (mummy && g.watchT > TUNE.grace && !inp.eyesClosed) {
-      bump(TUNE.eyesOpenPerSec * afterGrace, 'You opened your eyes.\nMummies keep their eyes shut.', 'eyesOpen')
-    }
-    if (!mummy && !armour && checks.includes('face') && g.watchT > TUNE.grace && inp.face !== ex.face) {
-      bump(TUNE.wrongFacePerSec * afterGrace, 'Wrong face.\nCopy the face on the sign.', 'wrongFace')
-    }
-    if (checksBlink) {
-      s.dry += TUNE.dryPerSec * litTime
-      if (s.dry >= 100) { s.dry = 0; s.blinks++; bump(TUNE.blink, 'Your eyes got tired.\nBlink when you see "!".', 'autoBlink') }
-    } else if (!mummy || inp.eyesClosed) {
-      s.dry = Math.max(0, s.dry - TUNE.dryRecoverPerSec * dt)
+    if (!inp.faceOk) {
+      if (afterGrace > 0) bump(TUNE.lostFacePerSec * afterGrace, 'Your face left the camera.\nStay in frame.', 'lostFace')
+    } else {
+      const mummy = ex.kind === 'mummy', armour = ex.kind === 'armour'
+      const checksBlink = !mummy && !armour && checks.includes('blink')
+      if (checksBlink && inp.blink) { s.blinks++; bump(TUNE.blink, 'You blinked.\nBlink only when the light is off.', 'blink') }
+      if (inp.headMoved && (armour || checks.includes('head'))) {
+        bump(armour ? TUNE.armourHead : TUNE.head,
+          armour ? 'Your armour rattled.\nKeep your head still.' : 'You moved your head.\nKeep your head still.', 'head')
+      }
+      if (checks.includes('talk') && inp.talkStarted) bump(TUNE.talk, 'You talked.\nKeep your mouth closed.', 'talk')
+      if (mummy && g.watchT > TUNE.grace && !inp.eyesClosed) {
+        bump(TUNE.eyesOpenPerSec * afterGrace, 'You opened your eyes.\nMummies keep their eyes shut.', 'eyesOpen')
+      }
+      if (!mummy && !armour && checks.includes('face') && g.watchT > TUNE.grace && inp.face !== ex.face) {
+        bump(TUNE.wrongFacePerSec * afterGrace, 'Wrong face.\nCopy the face on the sign.', 'wrongFace')
+      }
+      if (checksBlink) {
+        s.dry += TUNE.dryPerSec * litTime
+        if (s.dry >= 100) { s.dry = 0; s.blinks++; bump(TUNE.blink, 'Your eyes got tired.\nBlink when you see "!".', 'autoBlink') }
+      } else if (!mummy || inp.eyesClosed) {
+        s.dry = Math.max(0, s.dry - TUNE.dryRecoverPerSec * dt)
+      }
     }
     if (!g.doubled && s.sus >= TUNE.doubleTakeAt) {
       g.doubled = true

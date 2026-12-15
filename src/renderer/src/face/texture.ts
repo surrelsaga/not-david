@@ -1,5 +1,6 @@
 import type Phaser from 'phaser'
-import { signals } from '../signals'
+import { signals, usingCamera } from '../signals'
+import { artKey } from '../art/actors'
 import { drawFaceTile, encodeFaceTile, readFaceTile } from '../../../shared/face-tile.mjs'
 import { RemoteFaces } from './remote'
 import { cropBox, FACE_W, FACE_H, medianFilter, recolour, unsharpMask, type Look, type SkinPalette } from './crop'
@@ -26,6 +27,7 @@ ctx.imageSmoothingQuality = 'high'
 
 let lastAt = -Infinity
 let frameAt = -Infinity
+let frameSource: typeof signals.source = null
 let lastLook: Look | undefined
 let skinPalette: SkinPalette | undefined
 let paletteAt = -Infinity
@@ -100,6 +102,7 @@ export function clearFace(game: Phaser.Game): void {
   workCtx.clearRect(0, 0, WORK_W, WORK_H)
   for (const buffer of [raw, pixels, filtered]) buffer.data.fill(0)
   lastAt = paletteAt = frameAt = -Infinity
+  frameSource = null
   lastLook = skinPalette = undefined
   if (game.textures.exists('face')) {
     const texture = game.textures.get('face') as Phaser.Textures.CanvasTexture
@@ -107,9 +110,13 @@ export function clearFace(game: Phaser.Game): void {
   }
 }
 
+export function localHeadTexture(): string {
+  return usingCamera && (!signals.ready || !frameSource || frameSource !== signals.source) ? artKey('stoneHead') : 'face'
+}
+
 export function canSendFace(): boolean {
   const source = signals.source
-  if (!source || !signals.head || signals.validationCode !== 0 || performance.now() - frameAt > 250) return false
+  if (!source || source !== frameSource || !signals.head || signals.validationCode !== 0 || performance.now() - frameAt > 250) return false
   if (!(source instanceof HTMLVideoElement)) return true
   const track = (source.srcObject as MediaStream | null)?.getVideoTracks()[0]
   return !!track && track.readyState === 'live' && track.enabled && !track.muted && !source.paused
@@ -141,6 +148,7 @@ export function updateFace(game: Phaser.Game, look: Look, now: number): void {
     ctx.drawImage(work, 0, 0, FACE_W, FACE_H)
     unsharpMask(ctx.getImageData(0, 0, FACE_W, FACE_H).data, raw.data, FACE_W, FACE_H)
     frameAt = performance.now()
+    frameSource = source
   } else if (existing && look === lastLook) return // no new frame: keep the last image
 
   pixels.data.set(raw.data)

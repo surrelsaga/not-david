@@ -10,9 +10,9 @@ import { hex, PAL as C } from './art/palette'
 import { drawMuseumPanel } from './art/panel'
 import { GOLDEN_PAINTING, GUARD, PLINTH, PORTRAIT_FRAME, SPECIAL_EXHIBITS } from './art/sprites'
 import { GUARD_CHECKS, LESSON_AWAY, MOVED_IN_LIGHT, SPEED_MULTIPLIER, TUNE, exhibitAt, guardOver, inRect, levelFromTiled, matchGuard, newState, respawn, step, syncMatchGuards, topFace, type Event, type Exhibit, type GuardCheck, type GuardDef, type Level, type Pt, type State } from './game/rules'
-import { signals, usingCamera } from './signals'
+import { camera, signals, startSignals, stopSignals, usingCamera } from './signals'
 import { validationMessage } from './signals/messages'
-import { clearCaughtFaces, clearRemoteFaces, latestFaceTexture, receiveFace, snapshotFace, updateFace, wallKey, wallTexture, type CaughtFace } from './face/texture'
+import { clearCaughtFaces, clearRemoteFaces, latestFaceTexture, localHeadTexture, receiveFace, snapshotFace, updateFace, wallKey, wallTexture, type CaughtFace } from './face/texture'
 import type { Bot, Controls } from './dev/autoplay'
 import { menuRows, onMenuKey } from './menu'
 import { shareFaceKey, type Match } from './multiplayer'
@@ -46,7 +46,7 @@ const textStyle = (size: number): Phaser.Types.GameObjects.Text.TextStyle => ({
 })
 const smallText = textStyle(2)
 const eventIcons: Partial<Record<Event, Icon>> = {
-  blink: 'closedEye', head: 'head', talk: 'speech', wrongFace: 'wrongFace', autoBlink: 'tear', eyesOpen: 'eye'
+  blink: 'closedEye', head: 'head', talk: 'speech', wrongFace: 'wrongFace', lostFace: 'wrongFace', autoBlink: 'tear', eyesOpen: 'eye'
 }
 const eventVolumes = { doubleTake: 0.24, loot: 0.31, checkpoint: 0.25 }
 const soundFiles = import.meta.glob('./assets/sfx/*.ogg', { eager: true, query: '?url', import: 'default' }) as Record<string, string>
@@ -74,7 +74,8 @@ const coachCopy = {
   mpTarget: 'Pick your frozen friend to send it.',
   mpPose: 'Move to this statue and stand still.\nYour friend will send you a spider.',
   mpFair: "Distractions can't get you caught.\nOnly your face can.",
-  mpNoPause: 'In multiplayer, nothing pauses.\nEsc opens sound, flies, face sharing and leave.',
+  mpNoPause: 'The match keeps going in Settings.\nPress Esc to open or close the menu.',
+  mpFace: 'Nothing pauses, even if the camera loses you.\nA lost face slowly fills suspicion.',
   mpItems: 'In multiplayer, no speed or invisibility.\nJust coins and a rare heart.',
   intro: 'Welcome, thief!\nA quick tour before you start.',
   controls: usingCamera ? 'Your controls.\nThey fade after your first move.' : 'Your controls.\nThey stay here while you play.',
@@ -122,6 +123,7 @@ export class Heist extends Phaser.Scene {
   private lastMatchTime = 0
   private lastGuardLog = -1
   private needsBaseline = false
+  private cameraInterruptions = 0
   private devSpawn?: Pt
   get isTutorial(): boolean { return this.mapKey === 'tutorial' }
   private passed = new Set<number>()
@@ -167,7 +169,8 @@ export class Heist extends Phaser.Scene {
   init(data?: { map?: MapKey; seed?: number; match?: Match; returnToMultiplayer?: boolean }): void {
     this.returnToMultiplayer = !!data?.returnToMultiplayer
     this.match = data?.match
-    this.needsBaseline = usingCamera && (this.returnToMultiplayer || !!this.match)
+    this.needsBaseline = usingCamera && (this.returnToMultiplayer || !!this.match || !signals.ready)
+    this.cameraInterruptions = camera.interruptions
     // Keep the dev-only Hall coordinate shortcuts used for art and physics checks.
     const hash = location.hash.slice(1).replace(',spawn=', '&spawn=')
     const coords = new URLSearchParams(hash).get('spawn')?.split(',').map(Number)
@@ -274,7 +277,7 @@ export class Heist extends Phaser.Scene {
     this.exhibitCue = this.add.graphics().setDepth(10.5)
     this.drawProps()
     updateFace(this.game, 'skin', this.time.now)
-    this.thief = addThief(this, 0, 0, 1, this.isMpTutorial && usingCamera ? artKey('stoneHead') : 'face')
+    this.thief = addThief(this, 0, 0, 1, this.headTexture())
     this.nameTag = this.add.text(0, 0, this.registry.get('thief') ?? 'The Shadow', smallText)
       .setOrigin(0.5, 1).setDepth(12)
     this.hallHintBacking = this.add.rectangle(0, 0, 28, 14, C.night0).setStrokeStyle(1, C.gold1)
@@ -342,6 +345,11 @@ export class Heist extends Phaser.Scene {
   }
 
   update(_t: number, deltaMs: number): void {
+    if (this.cameraInterruptions !== camera.interruptions) {
+      this.cameraInterruptions = camera.interruptions
+      this.needsBaseline = true
+      this.last = { blinks: signals.blinkCount, head: false, talking: signals.talking }
+    }
     if (this.needsBaseline && signals.ready && signals.head && !signals.validationCode) {
       signals.setBaseline(signals.head)
       this.needsBaseline = false
@@ -385,6 +393,7 @@ export class Heist extends Phaser.Scene {
     if (this.isTutorial && Phaser.Input.Keyboard.JustDown(k.tab)) { this.startHall(); return }
     const space = Phaser.Input.Keyboard.JustDown(k.space) && !settings
     if (this.activeCoach) {
+      this.drawLocalHead()
       if (space) {
         this.coachQueue.shift()
         if (!this.activeCoach) {
@@ -566,12 +575,25 @@ export class Heist extends Phaser.Scene {
     this.notice = { text, until: this.time.now + 2300 }
   }
 
+  headTexture(): string {
+    return this.isMpTutorial && usingCamera ? artKey('stoneHead') : localHeadTexture()
+  }
+
+  private drawLocalHead(look?: 'statue' | 'portrait'): void {
+    if (!this.isMpTutorial || !usingCamera) {
+      updateFace(this.game, look === 'statue' ? 'stone' : look === 'portrait' ? 'paint' : 'skin', this.time.now)
+    }
+    const head = this.headTexture()
+    if (this.thief.face.texture.key !== head) this.thief.face.setTexture(head).setDisplaySize(HEAD_W, HEAD_H)
+  }
+
   private recordCaughtFace(): void {
     if (this.textures.exists('caughtcam')) {
       const previous = this.textures.get('caughtcam').getSourceImage() as HTMLCanvasElement
       this.textures.remove('caughtcam')
       previous.width = previous.height = 0
     }
+    if (this.headTexture() !== 'face') return
     this.textures.addCanvas('caughtcam', snapshotFace())
     if (this.wall.length < 12) this.wall.push({ canvas: snapshotFace(), caption: this.s.reason.split('\n')[0] })
   }
@@ -676,6 +698,7 @@ export class Heist extends Phaser.Scene {
     } else if (this.lesson === 'receive' && guard.phase === 'away') {
       this.lesson = 'done'
       this.offerCoach('mpNoPause', { target: SETTINGS_TARGET, side: 'below' })
+      this.offerCoach('mpFace')
       this.offerCoach('mpItems')
     } else if (this.lesson === 'done') {
       this.finishMpTutorial()
@@ -684,6 +707,7 @@ export class Heist extends Phaser.Scene {
 
   private finishMpTutorial(): void {
     setTutorialDone(this, true, true)
+    endFaceSession(this.game)
     this.scene.stop('Settings')
     this.scene.stop('Hud')
     this.scene.start('Multiplayer')
@@ -961,7 +985,7 @@ export class Heist extends Phaser.Scene {
     if (s.speed > 0) this.thief.body.setTint(C.gold3)
     else this.thief.body.clearTint()
     this.thief.beanie.setVisible(!look).setFlipX(this.direction < 0)
-    updateFace(this.game, look === 'statue' ? 'stone' : look === 'portrait' ? 'paint' : 'skin', this.time.now)
+    this.drawLocalHead(look)
     if (s.over !== 'escaped') this.match?.sendFace(this.registry.get(shareFaceKey) === true)
     const crown = y - BODY_H - HEAD_H
     this.distractionCrown = { x, y: specialDisguise && disguise ? disguise.y - PLINTH.size.h - SPECIAL_EXHIBITS[specialDisguise].size.h : crown }
@@ -1042,6 +1066,7 @@ export class Hud extends Phaser.Scene {
   private eye!: Phaser.GameObjects.Image
   private pause!: Phaser.GameObjects.Text
   private monitor!: Phaser.GameObjects.Container
+  private monitorFace!: Phaser.GameObjects.Image
   private rec!: Phaser.GameObjects.Arc
   private caught!: Phaser.GameObjects.Container
   private caughtCam!: Phaser.GameObjects.Image
@@ -1077,10 +1102,11 @@ export class Hud extends Phaser.Scene {
       .on('pointerdown', () => (this.scene.get('Heist') as Heist).openSettings())
     this.title = this.add.text(W / 2, 5, 'FREEZE', { ...textStyle(5), color: '#fff0a0', strokeThickness: 2 })
       .setOrigin(0.5, 0)
+    this.monitorFace = this.add.image(2, 2, heist.headTexture()).setOrigin(0).setDisplaySize(MONITOR_W, MONITOR_H)
     this.monitor = this.add.container(8, H - MONITOR_H - 31, [
       this.add.rectangle(0, 0, MONITOR_W + 4, MONITOR_H + 4, C.night3).setOrigin(0),
       this.add.rectangle(2, 2, MONITOR_W, MONITOR_H, C.night0).setOrigin(0),
-      this.add.image(2, 2, heist.isMpTutorial && usingCamera ? artKey('stoneHead') : 'face').setOrigin(0).setDisplaySize(MONITOR_W, MONITOR_H)
+      this.monitorFace
     ]).setVisible(false)
     this.rec = this.add.circle(7, 7, 2, C.red2)
     this.monitor.add(this.rec)
@@ -1230,18 +1256,22 @@ export class Hud extends Phaser.Scene {
     const phase = s.invisibility > 0 ? undefined : guardOver(s, heist.level, heist.feet)?.g.phase
     const watching = phase === 'watch' && !heist.caughtPanel
     this.monitor.setVisible(watching)
+    const head = heist.headTexture()
+    if (this.monitorFace.texture.key !== head) this.monitorFace.setTexture(head).setDisplaySize(MONITOR_W, MONITOR_H)
     this.rec.setVisible(Math.floor(now / 400) % 2 === 0)
     this.title.setVisible(watching)
     if (usingCamera && heist.moved && !heist.match && !heist.isMpTutorial) this.controls.setAlpha(Math.max(0, this.controls.alpha - delta / 550))
-    this.pause.setVisible(s.paused && !heist.caughtPanel)
-    if (s.paused) {
-      const message = `Get back in frame\n${validationMessage(signals.validationCode, signals.validationHint)}`
-      if (this.pause.text !== message) this.pause.setText(message)
+    const message = camera.message || (s.paused && !heist.caughtPanel
+      ? `Get back in frame\n${validationMessage(signals.validationCode, signals.validationHint)}` : '')
+    if (this.pause.text !== message) {
+      this.pause.setText(message).setVisible(!!message)
+        .setY(camera.message ? H - 64 : H / 2).setDepth(camera.message ? 103 : 0)
     }
     this.controls.setVisible(!heist.caughtPanel)
     this.caught.setVisible(heist.caughtPanel)
     if (heist.caughtPanel) {
-      this.caughtCam.setTexture(this.textures.exists('caughtcam') ? 'caughtcam' : 'face')
+      const texture = head === 'face' && this.textures.exists('caughtcam') ? 'caughtcam' : head
+      if (this.caughtCam.texture.key !== texture) this.caughtCam.setTexture(texture).setDisplaySize(48, 60)
       if (this.reason.text !== s.reason) this.reason.setText(s.reason)
     }
   }
@@ -1264,10 +1294,12 @@ export class Result extends Phaser.Scene {
     }
     if ('match' in s) return
     updateFace(this.game, 'skin', this.time.now)
+    const head = localHeadTexture()
+    void stopSignals().catch((error: unknown) => console.warn('[sdk] stop failed:', error))
     drawMuseumPanel(this.add.graphics(), W, H, 38, 13, 404, 244)
     this.add.text(W / 2, 32, 'ESCAPED', { ...textStyle(6), color: '#e8b84a' }).setOrigin(0.5)
     this.add.image(131, 77, artKey('goldenPainting')).setScale(1.25)
-    addThief(this, 90, 104, 1.5)
+    addThief(this, 90, 104, 1.5, head)
     const mins = Math.floor(s.time / 60), secs = Math.floor(s.time % 60).toString().padStart(2, '0')
     this.add.text(162, 54, [
       this.registry.get('thief') ?? 'The Shadow',
@@ -1282,7 +1314,10 @@ export class Result extends Phaser.Scene {
       this.add.text(370, 97, `Seed ${s.seed}`, { ...smallText, color: '#9ec0e8' }).setOrigin(0.5)
     }
     this.drawWall(this.registry.get(wallKey) ?? [])
-    const playAgain = () => this.scene.start('Heist', { map: 'hall' })
+    const playAgain = () => {
+      startSignals()
+      this.scene.start('Heist', { map: 'hall' })
+    }
     const title = () => this.scene.start('Title')
     this.add.text(192, 241, 'SPACE  Play again', { ...smallText, color: '#9ec0e8' }).setOrigin(0.5)
       .setInteractive({ useHandCursor: true }).on('pointerdown', playAgain)
@@ -1353,7 +1388,7 @@ export class Result extends Phaser.Scene {
 
   update(): void {
     const match = this.match
-    if (!match) { updateFace(this.game, 'skin', this.time.now); return }
+    if (!match) return
     if (match.lost || match.lobby) {
       this.scene.start('Multiplayer', match.lost ? { status: 'Connection lost.' } : { match })
       return

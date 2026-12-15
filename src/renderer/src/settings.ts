@@ -7,7 +7,6 @@ import { menuRows, onMenuKey } from './menu'
 import { uiText } from './title'
 import { fliesEnabled, toggleFlies } from './distraction-view'
 import { setTutorialDone } from './tutorial-progress'
-import { endFaceSession } from './face/session'
 import { startSignals } from './signals'
 import { faceChoiceLabel, shareFaceKey } from './multiplayer'
 
@@ -34,7 +33,7 @@ export class Settings extends Phaser.Scene {
         const returnToMultiplayer = heist?.returnToMultiplayer || heist?.isMpTutorial
         this.scene.stop('Hud')
         this.scene.stop('Heist')
-        if (heist?.isMpTutorial) startSignals(() => endFaceSession(this.game))
+        if (heist?.isMpTutorial) startSignals()
         this.scene.start('Heist', { map: 'tutorial', returnToMultiplayer })
         return
       }

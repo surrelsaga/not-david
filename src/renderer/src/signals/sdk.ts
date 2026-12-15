@@ -1,4 +1,4 @@
-import { SmartSpectraSDK, ProcessingStatus, ValidationCode, faceMetrics } from '@smartspectra/node-sdk/renderer'
+import { SmartSpectraSDK, SmartSpectraErrorCode, ProcessingStatus, ValidationCode, faceMetrics } from '@smartspectra/node-sdk/renderer'
 import { decodeMetrics } from '@smartspectra/node-sdk/messages'
 import { applyFace, headOffset } from './face'
 import { createSignalSession } from './session'
@@ -44,7 +44,7 @@ function clearSession(): void {
   started = undefined
 }
 
-async function connect(onCameraEnded: () => void): Promise<void> {
+async function connect(onCameraEnded: () => void, onCameraReady: () => void): Promise<void> {
   const apiKey = import.meta.env.RENDERER_VITE_PRESAGE_API_KEY
   const instance = new SmartSpectraSDK({
     apiKey,
@@ -53,20 +53,21 @@ async function connect(onCameraEnded: () => void): Promise<void> {
   })
   sdk = instance
   let frame = DEFAULT_FRAME
-  let cancelled = false
-  const endIfCurrent = () => {
-    if (sdk === instance && !stopping) onCameraEnded()
+  const isCurrent = () => sdk === instance && !stopping
+  const endIfCurrent = (reason: string) => {
+    if (!isCurrent()) return
+    console.warn('[sdk] camera ended:', reason)
+    onCameraEnded()
   }
 
   instance.on('processingStatus', (status) => {
-    if (status === ProcessingStatus.kStopping || status === ProcessingStatus.kError) endIfCurrent()
+    if (status === ProcessingStatus.kStopping) endIfCurrent('kStopping')
+    if (status === ProcessingStatus.kError) endIfCurrent('kError')
   })
 
   instance.on('streamAvailable', (stream) => {
-    if (stopping) {
-      cancelled = true
-      instance.destroy()
-      sdk = undefined
+    if (!isCurrent()) {
+      stream.getTracks().forEach((track) => track.stop())
       return
     }
     const video = (sdkSignals.source as HTMLVideoElement | null) ?? document.createElement('video')
@@ -76,40 +77,45 @@ async function connect(onCameraEnded: () => void): Promise<void> {
     sdkSignals.source = video
     void video.play().catch(() => undefined)
     const track = stream.getVideoTracks()[0]
-    track?.addEventListener('ended', endIfCurrent, { once: true })
+    track?.addEventListener('ended', () => endIfCurrent('track ended'), { once: true })
     const settings = track?.getSettings()
     frame = { w: settings?.width || DEFAULT_FRAME.w, h: settings?.height || DEFAULT_FRAME.h }
   })
   instance.on('validationStatus', (code, _timestamp, hint) => {
-    if (stopping) return
+    if (!isCurrent()) return
     sdkSignals.validationCode = code
     sdkSignals.validationHint = code === ValidationCode.kOk ? '' : hint
   })
   instance.on('metrics', (buffer) => {
-    if (stopping) return
+    if (!isCurrent()) return
     const face = decodeMetrics(buffer).face
     if (!face) return
     applyFace(session.face, face, frame)
-    sdkSignals.ready = true
+    if (!sdkSignals.ready) {
+      sdkSignals.ready = true
+      onCameraReady()
+    }
   })
-  instance.on('error', (code, message) => {
-    console.error('[sdk]', code, apiKey ? message.replaceAll(apiKey, '[redacted]') : message)
+  instance.on('error', (code) => {
+    if (!isCurrent()) return
+    if (code === SmartSpectraErrorCode.kInputUnavailable || code === SmartSpectraErrorCode.kProcessingFailed ||
+        code === SmartSpectraErrorCode.kSustainedLowFrameRate) {
+      endIfCurrent(`SDK error ${code}`)
+    } else {
+      console.warn('[sdk] error:', code)
+    }
   })
 
-  try {
-    await instance.start()
-  } catch (error) {
-    if (!cancelled) throw error
-  }
+  await instance.start()
 }
 
-export function startSdk(onCameraEnded: () => void): Promise<void> {
+export function startSdk(onCameraEnded: () => void, onCameraReady: () => void): Promise<void> {
   requested = true
   if (stopping) {
-    const restart = () => requested ? startSdk(onCameraEnded) : undefined
+    const restart = () => requested ? startSdk(onCameraEnded, onCameraReady) : undefined
     return stopping.then(restart, restart)
   }
-  started ??= connect(onCameraEnded).catch((error: unknown) => {
+  started ??= connect(onCameraEnded, onCameraReady).catch((error: unknown) => {
     clearSession()
     throw error
   })
