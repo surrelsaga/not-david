@@ -60,7 +60,16 @@ const LOWER_BACK: Step[] = [
 export class Bot {
   private readonly route: Step[]
 
-  constructor(level: Level) {
+  constructor(level: Level, tutorial = false) {
+    if (tutorial) {
+      const first = level.guards[0]
+      const alcove = { x: first.zone.x + first.zone.w + 8, y: first.y }
+      this.route = [{ go: alcove.x, jumps: [226] }, { wait: true, for: level.spawn }]
+      for (const exhibit of level.exhibits) this.route.push({ go: exhibit.x }, { wait: true })
+      this.route.push({ go: level.exit.x })
+      return
+    }
+
     const floor = level.painting?.y
     this.route = [...LOWER_OUT]
     if (floor !== F1) {

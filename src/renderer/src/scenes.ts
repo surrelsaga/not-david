@@ -72,7 +72,7 @@ const coachCopy = {
   heart: "Extra heart: if you get caught,\nyou keep going from here.",
   heartsHeld: "This shows the heart you have.\nYou can hold one at a time.",
   speed: "Speed boost: run faster.\nIt lasts 6 seconds.",
-  invisibility: "Invisible: guards can't see you.\nIt lasts 4 seconds."
+  invisibility: "Guards can't see you for 4 seconds.\nRun through the light."
 }
 type CoachId = keyof typeof coachCopy
 type CoachMark = { id: CoachId; step?: string; anchor?: CoachAnchor }
@@ -133,7 +133,8 @@ export class Heist extends Phaser.Scene {
     this.devSpawn = coords && Number.isFinite(coords[0]) && Number.isFinite(coords[1])
       ? { x: coords[0], y: coords[1] } : undefined
     const autoplay = import.meta.env.DEV && location.hash.includes('autoplay')
-    this.mapKey = data?.map ?? (autoplay || this.devSpawn || this.registry.get('tutorial-done') ? 'hall' : 'tutorial')
+    const directTutorial = /(?:^|[,&#])tutorial(?:$|[,&])/.test(location.hash)
+    this.mapKey = data?.map ?? (directTutorial ? 'tutorial' : autoplay || this.devSpawn || this.registry.get('tutorial-done') ? 'hall' : 'tutorial')
     const fixed = /(?:^|[,&#])seed=(\d{4,5})(?=$|[,&])/.exec(location.hash)
     let seed: number | undefined
     if (!this.isTutorial) {
@@ -167,6 +168,10 @@ export class Heist extends Phaser.Scene {
     this.registry.set(wallKey, this.wall)
     this.coachQueue = []
     this.passed.clear()
+    if (this.isTutorial && this.devSpawn) {
+      const lantern = this.level.checkpoints.filter((cp) => cp.x <= this.devSpawn!.x).at(-1)
+      if (lantern) this.s.checkpoint = { ...lantern, loot: false }
+    }
     this.resetLessonGuards()
     this.popups.clear()
     this.ending = this.caughtPanel = this.climbing = this.moved = false
@@ -254,7 +259,7 @@ export class Heist extends Phaser.Scene {
     this.offerCoach('eyes', { target: { x: 8, y: 8, width: 71, height: 12 }, side: 'below' }, '2/3')
     this.offerCoach('suspicion', { target: { x: W - 119, y: 8, width: 90, height: 12 }, side: 'below' }, '3/3')
     this.offerCoach('settings', { target: { x: W - 23, y: 5, width: 18, height: 18 }, side: 'below' })
-    if (import.meta.env.DEV && location.hash.includes('autoplay')) import('./dev/autoplay').then((m) => { this.bot = new m.Bot(level) })
+    if (import.meta.env.DEV && location.hash.includes('autoplay')) import('./dev/autoplay').then((m) => { this.bot = new m.Bot(level, this.isTutorial) })
   }
 
   update(_t: number, deltaMs: number): void {
@@ -333,7 +338,11 @@ export class Heist extends Phaser.Scene {
       const inAlcove = this.feet.x >= firstZone.x + firstZone.w && this.feet.x < level.checkpoints[0].x
       const firstPhase = this.s.guards[0].phase
       const finishedWatch = this.fullWatch >= 0 && this.s.guards[this.fullWatch].phase === 'away'
-      const passed = inAlcove && firstPhase !== 'away' ? 0 : finishedWatch ? this.fullWatch : -1
+      const beam = level.guards.at(-1)!.zone
+      const beamEnd = beam.x + beam.w
+      const crossedInvisible = previousX < beamEnd && this.feet.x >= beamEnd && this.s.invisibility > 0
+      const passed = crossedInvisible ? level.guards.length - 1
+        : inAlcove && firstPhase !== 'away' ? 0 : finishedWatch ? this.fullWatch : -1
       if (passed >= 0 && !this.passed.has(passed)) {
         this.passed.add(passed)
         sounds.set('checkpoint', eventVolumes.checkpoint)
@@ -362,6 +371,7 @@ export class Heist extends Phaser.Scene {
       if (event === 'heartUsed') {
         sounds.set('caught', 0.15)
         this.recordCaughtFace()
+        this.resetLessonGuards()
         this.showNotice('Your heart saved you.\nKeep going!')
       }
     }
@@ -467,7 +477,7 @@ export class Heist extends Phaser.Scene {
   }
 
   private returnToCheckpoint(): void {
-    const at = respawn(this.s, this.level)
+    const at = respawn(this.s, this.level, undefined, this.isTutorial)
     const body = this.player.body as Phaser.Physics.Arcade.Body
     body.reset(at.x, at.y - 12)
     this.feet = { x: at.x, y: at.y }
@@ -715,7 +725,7 @@ export class Hud extends Phaser.Scene {
   private reason!: Phaser.GameObjects.Text
   private controls!: Phaser.GameObjects.Text
   private notice!: Phaser.GameObjects.Text
-  private hearts?: Phaser.GameObjects.Container
+  private hearts!: Phaser.GameObjects.Container
   private effects: { time: Phaser.GameObjects.Text; view: Phaser.GameObjects.Container }[] = []
 
   constructor() { super('Hud') }
@@ -752,20 +762,16 @@ export class Hud extends Phaser.Scene {
     this.notice = this.add.text(W / 2, 51, '', {
       ...smallText, align: 'center', backgroundColor: '#0e0b1a'
     }).setPadding(6, 4).setOrigin(0.5).setDepth(15).setVisible(false)
-    this.hearts = undefined
-    this.effects = []
-    if (!heist.isTutorial) {
-      const pill = (x: number, width: number, icon: Icon, time: Phaser.GameObjects.Text) =>
-        this.add.container(x, HEART_TARGET.y, [
-          this.add.rectangle(0, 0, width, 13, C.night0).setOrigin(0).setStrokeStyle(1, C.night5),
-          this.add.image(7, 6, artKey('icon', icon)), time
-        ])
-      this.hearts = pill(HEART_TARGET.x, HEART_TARGET.width, 'heart', this.add.text(15, 2, '1', smallText)).setVisible(false)
-      this.effects = (['speed', 'invisibility'] as const).map((kind, i) => {
-        const time = this.add.text(14, 2, '', smallText)
-        return { time, view: pill(EFFECT_TARGET.x + i * 32, 29, kind, time).setVisible(false) }
-      })
-    }
+    const pill = (x: number, width: number, icon: Icon, time: Phaser.GameObjects.Text) =>
+      this.add.container(x, HEART_TARGET.y, [
+        this.add.rectangle(0, 0, width, 13, C.night0).setOrigin(0).setStrokeStyle(1, C.night5),
+        this.add.image(7, 6, artKey('icon', icon)), time
+      ])
+    this.hearts = pill(HEART_TARGET.x, HEART_TARGET.width, 'heart', this.add.text(15, 2, '1', smallText)).setVisible(false)
+    this.effects = (['speed', 'invisibility'] as const).map((kind, i) => {
+      const time = this.add.text(14, 2, '', smallText)
+      return { time, view: pill(EFFECT_TARGET.x + i * 32, 29, kind, time).setVisible(false) }
+    })
     let mark: CoachMark | undefined
     let overlay: ReturnType<typeof coach> | undefined
     const syncCoach = () => {
@@ -835,7 +841,7 @@ export class Hud extends Phaser.Scene {
     const mummy = exhibitAt(heist.level, heist.feet)?.kind === 'mummy'
     const blinkTexture = artKey('icon', mummy ? 'shutEyes' : blinkIconAt(now))
     if (this.eye.texture.key !== blinkTexture) this.eye.setTexture(blinkTexture)
-    this.hearts?.setVisible(s.hearts > 0)
+    this.hearts.setVisible(s.hearts > 0)
     this.effects.forEach(({ time, view }, i) => {
       const left = i === 0 ? s.speed : s.invisibility
       view.setVisible(left > 0)

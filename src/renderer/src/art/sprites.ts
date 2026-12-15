@@ -1048,33 +1048,36 @@ export const DISPLAY_CASE = {
   }
 } as const satisfies SpriteSet<'default'>
 
+const COFFIN_LEGEND: Legend = { ...PLINTH_LEGEND, l: 'gold3', m: 'guard1', r: 'red1' }
+
 export const SPECIAL_EXHIBITS = {
   mummy: {
-    size: { w: 16, h: 23 }, legend: PLINTH_LEGEND,
+    size: { w: 16, h: 23 },
+    legend: COFFIN_LEGEND,
     frames: { default: [
       '......oooo......',
-      '....ooykykoo....',
-      '...oyyyyyykg....',
-      '..oykbdbdkygo...',
-      '..oykdcdckkgo...',
-      '..oykdbcbkygo...',
-      '..oykcdcdkygo...',
-      '..oykddcbkygo...',
-      '..oygkddgkygo...',
-      '..oydcgcckygo...',
-      '..oydcdcgkygo...',
-      '..oybdgcdkygo...',
-      '..oygcdcdkygo...',
-      '..oydcdbdkygo...',
-      '..oycdcdgkygo...',
-      '...oycdcgkgo....',
-      '...oydcdckgo....',
-      '...oycdcgkgo....',
-      '...oydcgckgo....',
-      '...oycdcdkgo....',
-      '....oydckgo.....',
-      '....oyyykgo.....',
-      '.....ooooo......'
+      '.....oymmko.....',
+      '....oyyymmyo....',
+      '....omyllyko....',
+      '....oyolyoko....',
+      '....omyllyko....',
+      '...oymgyygmyo...',
+      '..oymyymymymko..',
+      '..omyrryyrrmko..',
+      '..oyyyymmyyyko..',
+      '..omyklyylkymo..',
+      '..oymgyllgymko..',
+      '..oykmyymkygko..',
+      '..oymkrkrkmyko..',
+      '...oymkykmyko...',
+      '...oymklkmyko...',
+      '...oymgygmyko...',
+      '...oymklkmyko...',
+      '...oymkykmyko...',
+      '....omgrgmyo....',
+      '....oykymkyo....',
+      '.....oyykko.....',
+      '......oooo......'
     ] }
   },
   armour: {

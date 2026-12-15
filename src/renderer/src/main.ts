@@ -10,7 +10,7 @@ else {
   const { Settings } = await import('./settings')
   const { loadAudio } = await import('./audio')
   await (await import('./art/font')).loadFont()
-  const directHall = /(?:^#|[,&])spawn=/.test(location.hash) || import.meta.env.DEV && location.hash.includes('autoplay')
+  const directHeist = /(?:^#|[,&])(?:spawn=|tutorial(?:$|[,&]))/.test(location.hash) || import.meta.env.DEV && location.hash.includes('autoplay')
   new Phaser.Game({
     type: Phaser.AUTO,
     parent: document.body,
@@ -22,6 +22,6 @@ else {
     backgroundColor: '#0e0b1a',
     scale: { mode: Phaser.Scale.FIT, autoCenter: Phaser.Scale.CENTER_BOTH },
     callbacks: { postBoot: loadAudio },
-    scene: [directHall ? Heist : Title, ...(directHall ? [Title] : [Heist]), Story, Scan, Fitting, Hud, Result, Settings]
+    scene: [directHeist ? Heist : Title, ...(directHeist ? [Title] : [Heist]), Story, Scan, Fitting, Hud, Result, Settings]
   })
 }

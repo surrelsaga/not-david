@@ -5,10 +5,18 @@
 //   #  solid stone    =  solid furniture   H  ladder   |  non-solid divider column
 //   W  window         L  sconce            B  banner   *  chandelier (all decor)
 //   S  spawn          E  exit           P  painting         C  checkpoint
+//   F  fixed fake painting
 //   <  guard looking left               >  guard looking right
 //   b  left-facing blink guard   t  left-facing talk guard   g  left-facing movement-only guard
 //   a  statue, neutral   s  statue, smile   x  statue, scream
-//   ?  optional stand exhibit  o  pick-up slot
+//   j  armour lesson guard (blink, head, face)  d  mummy lesson guard  v  right-facing movement guard
+//   ?  optional stand exhibit
+//   h  heart          f  speed           i  invisibility
+//
+// Hall pick-up slots use one kind each, with at most one pick-up in a guard zone.
+// Keep slots at least 12 tiles from spawn and exit and off the first ground-floor stretch.
+// Put hearts by later lanterns or paintings, speed before an open walk, and invisibility
+// at the approach to a long lit stretch with few places to hide. Tutorial pick-ups are fixed.
 //   m  mummy             k  suit of armour
 //   U  empty display plinth   r  velvet rope
 //   c  checkpoint lantern on a divider column
@@ -28,7 +36,9 @@ const layer = (name, gids) => ({
   data: rows.flatMap((r) => [...r].map((c) => (gids[c] ?? 0)))
 })
 
-const CHECKS = { b: 'blink', t: 'talk', g: '' }
+const CHECKS = { b: 'blink', t: 'talk', g: '', j: 'blink,head,face', d: '', v: '' }
+const PICKUP = { h: 'heart', f: 'speed', i: 'invisibility' }
+const tutorial = rows.some((row) => row.includes('c'))
 const EXHIBIT = { m: ['mummy'], k: ['armour'], a: ['statue', 'neutral'], s: ['statue', 'happy'], x: ['statue', 'surprise'], p: ['portrait', 'happy'], n: ['portrait', 'neutral'], q: ['portrait', 'surprise'] }
 const props = (o) => Object.entries(o).map(([name, value]) => ({ name, type: typeof value === 'number' ? 'int' : 'string', value }))
 const objects = []
@@ -52,13 +62,14 @@ rows.forEach((row, r) => [...row].forEach((ch, c) => {
   if (ch === 'S') add('spawn', c, r)
   else if (ch === 'E') add('exit', c, r)
   else if (ch === '?') add('exhibitSlot', c, r)
-  else if (ch === 'o') add('pickupSlot', c, r)
+  else if (ch in PICKUP) add(tutorial ? 'pickup' : 'pickupSlot', c, r, { kind: PICKUP[ch] })
+  else if (ch === 'F') add('fake', c, r)
   else if (ch === 'P') add('painting', c, r)
   else if (ch === 'C' || ch === 'c') add('checkpoint', c, r)
   else if (ch === '<' || ch === '>' || ch in CHECKS) {
-    const dir = ch === '>' ? 1 : -1
+    const dir = ch === '>' || ch === 'v' ? 1 : -1
     const checks = CHECKS[ch]
-    add('guard', c, r, { facing: dir, ...zone(c, r, dir), ...(checks !== undefined ? { checks } : {}) })
+    add('guard', c, r, { facing: dir, ...zone(c, r, dir), ...(checks !== undefined ? { checks } : {}), ...(ch === 'd' ? { warning: 1.65 } : {}) })
   }
   else if (EXHIBIT[ch]) {
     const [kind, face] = EXHIBIT[ch]

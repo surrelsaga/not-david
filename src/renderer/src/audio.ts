@@ -2,11 +2,12 @@ import type Phaser from 'phaser'
 
 const volumeKey = 'heist-volume'
 const muteKey = 'heist-muted'
+const defaultVolume = 75
 
 export function loadAudio(game: Phaser.Game): void {
   const saved = localStorage.getItem(volumeKey)
-  const volume = saved === null ? 100 : Number(saved)
-  const level = Number.isFinite(volume) ? volumeStep(volume) : 100
+  const volume = saved === null ? defaultVolume : Number(saved)
+  const level = Number.isFinite(volume) ? Math.max(0, Math.min(100, volume)) : defaultVolume
   const muted = localStorage.getItem(muteKey) === 'true'
   game.registry.set(volumeKey, level)
   game.registry.set(muteKey, muted)
@@ -19,7 +20,7 @@ function volumeStep(value: number): number {
 }
 
 export function getVolume(scene: Phaser.Scene): number {
-  return scene.registry.get(volumeKey) ?? 100
+  return scene.registry.get(volumeKey) ?? defaultVolume
 }
 
 export function isMuted(scene: Phaser.Scene): boolean {

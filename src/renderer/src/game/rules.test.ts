@@ -1,7 +1,7 @@
 import { expect, test } from 'vitest'
 import tutorialMap from '../maps/tutorial.json'
 import map from '../maps/grand-hall.json'
-import { exhibitAt, LESSON_AWAY, guardOver, levelFromTiled, newState, respawn, step, topFace, TUNE, type Input, type State } from './rules'
+import { exhibitAt, inRect, LESSON_AWAY, guardOver, levelFromTiled, newState, respawn, step, topFace, TUNE, type Input, type State } from './rules'
 
 const level = levelFromTiled(map)
 const ex = level.exhibits.find((e) => e.y === level.spawn.y && e.face)! // first face exhibit on floor 1
@@ -170,12 +170,24 @@ test('talk-only guard ignores blinks and does not dry the eyes', () => {
   expect(step(s, tutorial, { ...input, talkStarted: true }, 0.016)).toEqual(['talk'])
 })
 
-test('the tutorial exit completes a level with no painting', () => {
+test('the tutorial exit requires the real painting after the fake', () => {
   const s = newState(tutorial)
-  expect(tutorial.painting).toBeUndefined()
-  expect(step(s, tutorial, { ...idle, ...tutorial.exit }, 0.016)).toEqual([])
+  expect(step(s, tutorial, { ...idle, ...tutorial.fakes![0] }, 0.016)).toContain('fake')
+  step(s, tutorial, { ...idle, ...tutorial.exit }, 0.016)
+  expect(s.over).toBeNull()
+  expect(step(s, tutorial, { ...idle, ...tutorial.painting! }, 0.016)).toContain('loot')
+  step(s, tutorial, { ...idle, ...tutorial.exit }, 0.016)
   expect(s.over).toBe('escaped')
-  expect(s.loot).toBe(false)
+})
+
+test('tutorial retry restores the pick-ups from the last lantern', () => {
+  const s = newState(tutorial)
+  s.checkpoint = { ...tutorial.checkpoints.at(-1)!, loot: false }
+  for (const pickup of tutorial.pickups!) step(s, tutorial, { ...idle, ...pickup }, 0.016)
+  expect(s.usedPickups.size).toBe(3)
+  respawn(s, tutorial, undefined, true)
+  expect(s.usedPickups.size).toBe(0)
+  expect(s).toMatchObject({ hearts: 0, speed: 0, invisibility: 0 })
 })
 
 test('the Grand Hall exit still requires the painting and guards apply all checks by default', () => {
@@ -358,6 +370,37 @@ test('standing still on top of or at the edge of tutorial room 2 statue survives
 
 test('the same hall seed reproduces exhibits, painting and pick-ups', () => {
   expect(levelFromTiled(map, 1234)).toEqual(levelFromTiled(map, 1234))
+})
+
+test('200 Hall seeds guarantee both special exhibits and limit each kind to one per floor', () => {
+  for (let seed = 1000; seed < 1200; seed++) {
+    const hall = levelFromTiled(map, seed)
+    for (const kind of ['mummy', 'armour']) {
+      const exhibits = hall.exhibits.filter((exhibit) => exhibit.kind === kind)
+      const floors = exhibits.map((exhibit) => {
+        const zone = hall.guards.find((guard) => inRect(guard.zone, exhibit))?.zone
+        return zone ? zone.y + zone.h : exhibit.y
+      })
+      expect(exhibits.length, `seed ${seed}: ${kind}`).toBeGreaterThan(0)
+      expect(new Set(floors).size, `seed ${seed}: ${kind}`).toBe(floors.length)
+    }
+  }
+})
+
+test('seeded Hall pick-ups stay away from the entrance and never share a light', () => {
+  for (let seed = 1000; seed < 1200; seed++) {
+    const hall = levelFromTiled(map, seed)
+    expect(hall.pickups!.map((pickup) => pickup.kind)).toEqual(['heart', 'speed', 'invisibility'])
+    for (const pickup of hall.pickups!) {
+      for (const door of [hall.spawn, hall.exit]) {
+        expect(Math.hypot(pickup.x - door.x, pickup.y - door.y)).toBeGreaterThanOrEqual(12 * 16)
+      }
+      if (pickup.y === hall.spawn.y) expect(pickup.x - hall.spawn.x).toBeGreaterThanOrEqual(12 * 16)
+    }
+    for (const guard of hall.guards) {
+      expect(hall.pickups!.filter((pickup) => inRect(guard.zone, pickup)).length).toBeLessThanOrEqual(1)
+    }
+  }
 })
 
 test('different hall seeds change which optional stands appear', () => {

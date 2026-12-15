@@ -7,7 +7,7 @@ export interface Rect { x: number; y: number; w: number; h: number }
 export interface Exhibit extends Pt { kind: Kind; face?: Face } // y = floor the feet stand on
 export const GUARD_CHECKS = ['blink', 'head', 'talk', 'face'] as const
 export type GuardCheck = typeof GUARD_CHECKS[number]
-export interface GuardDef extends Pt { facing: number; zone: Rect; checks?: GuardCheck[] }
+export interface GuardDef extends Pt { facing: number; zone: Rect; checks?: GuardCheck[]; warning?: number }
 export type PickupKind = 'heart' | 'speed' | 'invisibility'
 export interface Pickup extends Pt { kind: PickupKind }
 export interface Level {
@@ -94,11 +94,11 @@ export function topFace(expr: Record<Face, number>): Face | null {
   return score >= TUNE.exprThreshold ? face : null
 }
 
-function tickGuard(g: Guard, dt: number, rnd: () => number): void {
+function tickGuard(g: Guard, dt: number, rnd: () => number, warning = TUNE.warn): void {
   g.phaseLeft -= dt
   if (g.phase === 'watch') g.watchT += dt
   if (g.phaseLeft > 0) return
-  if (g.phase === 'away') { g.phase = 'warn'; g.phaseLeft = TUNE.warn }
+  if (g.phase === 'away') { g.phase = 'warn'; g.phaseLeft = warning }
   else if (g.phase === 'warn') { g.phase = 'watch'; g.phaseLeft = rand(TUNE.watch, rnd); g.watchT = 0; g.doubled = false }
   else { g.phase = 'away'; g.phaseLeft = rand(TUNE.away, rnd) }
 }
@@ -118,7 +118,7 @@ export function step(s: State, level: Level, inp: Input, dt: number, rnd = Math.
   s.invisibility = Math.max(0, s.invisibility - dt)
   if (inp.blink) s.dry = 0
   const wasWatching = s.guards.map((g) => g.phase === 'watch')
-  s.guards.forEach((g) => tickGuard(g, dt, rnd))
+  s.guards.forEach((g, i) => tickGuard(g, dt, rnd, level.guards[i].warning))
   if (s.sus >= 85 && s.guards.some((g, i) => wasWatching[i] && g.phase === 'away')) ev.push('phew')
 
   if (level.painting && !s.loot && near(level.painting, inp, 16, 48)) { s.loot = true; ev.push('loot') }
@@ -224,10 +224,17 @@ function caught(s: State, level: Level, why: string, ev: Event[], rnd: () => num
 }
 
 /** Back to the last checkpoint after being caught: fresh guards, calm meters. */
-export function respawn(s: State, level: Level, rnd = Math.random): Pt {
+export function respawn(s: State, level: Level, rnd = Math.random, tutorial = false): Pt {
   resetGuards(s, level, rnd)
   s.loot = s.checkpoint.loot
   s.speed = s.invisibility = 0
+  if (tutorial) {
+    // Refill the current lesson's supplies so an expired boost can be practised again.
+    for (const pickup of level.pickups ?? []) {
+      if (pickup.x >= s.checkpoint.x) s.usedPickups.delete(pickup)
+    }
+    s.hearts = 0
+  }
   return s.checkpoint
 }
 
@@ -240,13 +247,15 @@ export function levelFromTiled(map: { layers: { name: string; objects?: TiledObj
   const spots = objs.filter((o) => o.type === 'painting').map(pt)
   const level: Level = {
     spawn: one('spawn'), exit: one('exit'), painting: spots[0],
+    fakes: objs.filter((o) => o.type === 'fake').map(pt),
+    pickups: objs.filter((o) => o.type === 'pickup').map((o) => ({ ...pt(o), kind: prop(o, 'kind') })),
     checkpoints: objs.filter((o) => o.type === 'checkpoint').map(pt),
     shadows: objs.filter((o) => o.type === 'shadow').map((o) => ({ x: o.x, y: o.y, w: o.width!, h: o.height! })),
     exhibits: objs.filter((o) => o.type === 'exhibit').map((o) => ({ ...pt(o), kind: prop(o, 'kind'), face: prop(o, 'face') })),
     guards: objs.filter((o) => o.type === 'guard').map((o) => {
       const checks = o.properties?.find((p) => p.name === 'checks')?.value
       return {
-        ...pt(o), facing: prop(o, 'facing'), zone: { x: prop(o, 'zx'), y: prop(o, 'zy'), w: prop(o, 'zw'), h: prop(o, 'zh') },
+        ...pt(o), facing: prop(o, 'facing'), warning: prop(o, 'warning'), zone: { x: prop(o, 'zx'), y: prop(o, 'zy'), w: prop(o, 'zw'), h: prop(o, 'zh') },
         checks: typeof checks === 'string' ? GUARD_CHECKS.filter((check) => checks.split(',').includes(check)) : undefined
       }
     })
@@ -269,25 +278,40 @@ export function levelFromTiled(map: { layers: { name: string; objects?: TiledObj
     exhibits.push({ ...stand, kind: 'statue', face: face() })
     floors.set(floor, exhibits)
   }
+  const specials = ['mummy', 'armour'] as const
+  const assignSpecial = (stand: Exhibit, kind: typeof specials[number]) => {
+    stand.kind = kind
+    delete stand.face
+  }
+  const allStands = [...floors.values()].flat()
   for (const exhibits of floors.values()) {
     const candidates = shuffled(exhibits, rnd)
-    const special: Kind[] = ['mummy', 'armour']
-    for (const [i, kind] of special.entries()) {
-      if (i < Math.floor(exhibits.length / 2) && rnd() < 0.65) {
-        candidates[i].kind = kind
-        delete candidates[i].face
-      }
+    for (const [i, kind] of specials.entries()) {
+      if (i < Math.floor(exhibits.length / 2) && rnd() < 0.65) assignSpecial(candidates[i], kind)
     }
+  }
+  for (const kind of specials) {
+    if (allStands.some((stand) => stand.kind === kind)) continue
+    const candidate = shuffled(allStands.filter((stand) => stand.kind === 'statue'), rnd)[0]
+    if (candidate) assignSpecial(candidate, kind)
   }
 
   const [painting, ...fakes] = shuffled(spots, rnd)
-  const pickupSlots = objs.filter((o) => o.type === 'pickupSlot').map(pt)
-  const kinds: PickupKind[] = ['heart', 'speed', 'invisibility']
-  const count = kinds.length + Math.floor(rnd() * 2)
-  const pickups = shuffled(pickupSlots, rnd).slice(0, count).map((p, i) => ({
-    ...p, kind: kinds[i] ?? kinds[Math.floor(rnd() * kinds.length)]
-  }))
+  const slots: Pickup[] = objs.filter((o) => o.type === 'pickupSlot')
+    .map((o) => ({ ...pt(o), kind: prop(o, 'kind') }))
+  const pickups: Pickup[] = []
+  const occupied = new Set<GuardDef>()
+  for (const kind of ['heart', 'speed', 'invisibility'] as const) {
+    const options = shuffled(slots.filter((slot) => slot.kind === kind), rnd)
+    for (const slot of options) {
+      const zones = level.guards.filter((guard) => inRect(guard.zone, slot))
+      if (zones.some((zone) => occupied.has(zone))) continue
+      pickups.push(slot)
+      zones.forEach((zone) => occupied.add(zone))
+      break
+    }
+  }
   const portraits: Exhibit[] = level.exhibits.filter((e) => e.kind === 'portrait').map((e) => ({ ...e, face: face() }))
-  return { ...level, seed, painting, fakes, pickups, exhibits: portraits.concat([...floors.values()].flat()) }
+  return { ...level, seed, painting, fakes, pickups, exhibits: portraits.concat(allStands) }
 }
 interface TiledObject { type: string; x: number; y: number; width?: number; height?: number; properties?: { name: string; value: unknown }[] }
