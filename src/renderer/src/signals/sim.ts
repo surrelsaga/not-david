@@ -14,7 +14,6 @@ let headUntil = 0
 
 export const sim: Signals = {
   ready: true,
-  validationHint: '',
   head: { x: 0.5, y: 0.5, size: 0.3 },
   get source() {
     const now = performance.now()

@@ -1,5 +1,6 @@
 import type Phaser from 'phaser'
 import { ICONS } from './icons'
+import { DISTRACTION_ICONS, DISTRACTION_SPRITES } from './distractions'
 import { SPRITES, THIEF, THIEF_RECOLOUR, spriteToRGBA, type RecolourMap, type SpriteSet } from './sprites'
 
 export const artKey = (set: string, frame = 'default'): string => `actor-${set}-${frame}`
@@ -33,10 +34,21 @@ function register(scene: Phaser.Scene, name: string, set: SpriteSet & {
 }
 
 export function preloadActors(scene: Phaser.Scene): void {
-  for (const [name, set] of Object.entries({ ...SPRITES, icon: ICONS })) register(scene, name, set)
+  for (const [name, set] of Object.entries({ ...SPRITES, icon: ICONS, ...DISTRACTION_SPRITES, distractionIcon: DISTRACTION_ICONS, stoneHead })) register(scene, name, set)
   for (const [look, recolour] of Object.entries(THIEF_RECOLOUR)) register(scene, look, THIEF, recolour)
   registerTallPortrait(scene)
 }
+
+const stoneHead = {
+  size: { w: 12, h: 15 },
+  legend: { d: 'night5', s: 'marble1', m: 'marble2', l: 'marble3', h: 'marble4' },
+  frames: { default: [
+    '...dddddd...', '..dsllllld..', '.dsmllhhmmd.', '.dsmmllllmd.',
+    '.dsdmsmdmmd.', '.dsmmsmmmmd.', '.dsmlsmlmmd.', '.dsmmslmmmd.',
+    '.dsmmssmmmd.', '..dsmmmmsd..', '..dsdddmsd..', '...dsmmmd...',
+    '...dsmmmd...', '...dsmmmd...', '..dddddddd..'
+  ] }
+} as const satisfies SpriteSet
 
 // Extend the portrait canvas so it holds all 36 pixels of live face and body.
 const portraitExtension = 12

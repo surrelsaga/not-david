@@ -1,13 +1,14 @@
 import Phaser from 'phaser'
+import type { ScanDestination } from './tutorial-progress'
 import { artKey, preloadActors } from './art/actors'
 import { FONT } from './art/font'
 import { drawMuseumPanel } from './art/panel'
 import { hex, PAL } from './art/palette'
-import { sourceSize, updateFace } from './face/texture'
+import { localHeadTexture, sourceSize, updateFace } from './face/texture'
 import { GUIDE_H, GUIDE_W, PREVIEW_H, PREVIEW_W, ScanFx } from './scan-fx'
 import { H, SCALE, W } from './scenes'
-import { signals } from './signals'
-import { validationMessage } from './signals/messages'
+import { camera, restartCamera, signals } from './signals'
+import { faceLost, validationMessage } from './signals/messages'
 import { randomThiefName } from './thief-name'
 
 const scanSfxUrl = new URL('./assets/sfx/scan.ogg', import.meta.url).href
@@ -39,6 +40,7 @@ export class Scan extends Phaser.Scene {
   private fx!: ScanFx
   private previewSource: typeof signals.source = null
   private status!: Phaser.GameObjects.Text
+  private portrait!: Phaser.GameObjects.Image
   private nameEntry!: HTMLInputElement
   private devilIcon!: Phaser.GameObjects.Image
   private plaqueName!: Phaser.GameObjects.Text
@@ -61,7 +63,10 @@ export class Scan extends Phaser.Scene {
     if (!this.cache.audio.exists(SFX_UI)) this.load.audio(SFX_UI, uiSfxUrl)
   }
 
-  create(): void {
+  private next?: ScanDestination['next']
+
+  create(data?: ScanDestination): void {
+    this.next = data?.next
     this.cameras.main.setOrigin(0).setZoom(SCALE)
     if (import.meta.env.DEV && location.hash.includes('autoplay')) {
       this.continue('Bot')
@@ -91,7 +96,7 @@ export class Scan extends Phaser.Scene {
 
     this.add.text(PORTRAIT_X, 58, 'This is you:', textStyle(3, { color: hex(PAL.marble3) })).setOrigin(0.5)
     updateFace(this.game, 'skin', this.time.now)
-    this.add.image(PORTRAIT_X, PORTRAIT_Y, 'face').setDisplaySize(48, 60)
+    this.portrait = this.add.image(PORTRAIT_X, PORTRAIT_Y, localHeadTexture()).setDisplaySize(48, 60)
     this.plaqueName = this.add.text(PORTRAIT_X, 178, '???', textStyle(2, { color: hex(PAL.gold3) })).setOrigin(0.5)
 
     this.status = this.add
@@ -106,7 +111,7 @@ export class Scan extends Phaser.Scene {
     this.nameEntry.value = ''
     this.nameEntry.placeholder = 'Got a thief name?'
     this.nameEntry.setAttribute('aria-label', 'Thief name')
-    this.nameEntry.style.cssText = `width: 120px; height: 18px; padding: 0; border: 0; background: transparent; color: ${hex(PAL.gold2)}; font: ${fontSize(3)} "${FONT}"; outline-color: ${hex(PAL.gold1)}`
+    this.nameEntry.style.cssText = `width: 120px; height: 18px; padding: 0; border: 0; background: transparent; color: ${hex(PAL.gold2)}; font: ${fontSize(3)} "${FONT}"`
     this.add.dom(164, 240, this.nameEntry)
     this.devilIcon = this.add.image(239, 240, artKey('icon', 'devil'))
     this.nameEntry.addEventListener('input', () => {
@@ -143,6 +148,8 @@ export class Scan extends Phaser.Scene {
   update(): void {
     const now = this.time.now
     updateFace(this.game, 'skin', now)
+    const texture = localHeadTexture()
+    if (this.portrait.texture.key !== texture) this.portrait.setTexture(texture).setDisplaySize(48, 60)
 
     const source = signals.source
     if (source !== this.previewSource) {
@@ -166,11 +173,12 @@ export class Scan extends Phaser.Scene {
     const h = size ? size.h * scale : 0
 
     const head = signals.head
-    const problem = validationMessage(signals.validationCode, signals.validationHint)
-    const ready = signals.ready && scale > 0
+    const lost = faceLost(signals)
+    const problem = validationMessage(signals.validationCode || (lost ? 1 : 0))
+    const ready = signals.ready && !lost && scale > 0
     const fit =
       ready &&
-      !problem &&
+      signals.validationCode === 0 &&
       !!head &&
       head.size >= 0.18 &&
       head.size <= 0.45 &&
@@ -201,7 +209,7 @@ export class Scan extends Phaser.Scene {
       now
     })
 
-    const status = problem || (!ready ? 'Accessing camera...' : fit ? 'Got you.' : 'Fit your face in the oval')
+    const status = camera.message || problem || (!ready ? 'Accessing camera...' : fit ? 'Got you.' : 'Fit your face in the oval')
     const statusColor = hex(problem ? PAL.red2 : !ready ? PAL.moon1 : fit ? PAL.gold2 : PAL.marble4)
     if (this.status.text !== status) this.status.setText(status)
     if (this.status.style.color !== statusColor) this.status.setColor(statusColor)
@@ -356,8 +364,10 @@ export class Scan extends Phaser.Scene {
       this.nameEntry.blur()
       return
     }
-    const starts = event.key === 'Enter' || (event.key === ' ' && document.activeElement !== this.nameEntry)
-    if (starts && !event.repeat) this.startIfReady()
+    if (event.repeat) return
+    const space = event.key === ' ' && document.activeElement !== this.nameEntry
+    if (space && camera.message) restartCamera()
+    else if (space || event.key === 'Enter') this.startIfReady()
   }
 
   private startIfReady(): void {
@@ -369,6 +379,6 @@ export class Scan extends Phaser.Scene {
   private continue(name: string): void {
     this.nameEntry?.blur()
     this.registry.set('thief', name)
-    this.scene.start('Fitting')
+    this.scene.start('Fitting', { next: this.next })
   }
 }

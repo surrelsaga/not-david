@@ -4,8 +4,10 @@
 // Legend (one char = one 16px tile; object letters sit on the row the feet stand in):
 //   #  solid stone    =  solid furniture   H  ladder   |  non-solid divider column
 //   W  window         L  sconce            B  banner   *  chandelier (all decor)
-//   S  spawn          E  exit           P  painting         C  checkpoint
-//   F  fixed fake painting
+//   S  spawn          E  exit           P  real-painting candidate (fixed in lessons)  C  checkpoint
+//   A  match entrance and exit           o  match coin
+//   @  Grand Hall solo spawn and match entrance
+//   F  fake-only painting (always placed, never in the real candidate pool)
 //   <  guard looking left               >  guard looking right
 //   b  left-facing blink guard   t  left-facing talk guard   g  left-facing movement-only guard
 //   a  statue, neutral   s  statue, smile   x  statue, scream
@@ -17,6 +19,7 @@
 // Keep slots at least 12 tiles from spawn and exit and off the first ground-floor stretch.
 // Put hearts by later lanterns or paintings, speed before an open walk, and invisibility
 // at the approach to a long lit stretch with few places to hide. Tutorial pick-ups are fixed.
+// Match coins share guard zones. Spread them across separate walks and platforms.
 //   m  mummy             k  suit of armour
 //   U  empty display plinth   r  velvet rope
 //   c  checkpoint lantern on a divider column
@@ -37,7 +40,7 @@ const layer = (name, gids) => ({
 })
 
 const CHECKS = { b: 'blink', t: 'talk', g: '', j: 'blink,head,face', d: '', v: '' }
-const PICKUP = { h: 'heart', f: 'speed', i: 'invisibility' }
+const PICKUP = { h: 'heart', f: 'speed', i: 'invisibility', o: 'coin' }
 const tutorial = rows.some((row) => row.includes('c'))
 const EXHIBIT = { m: ['mummy'], k: ['armour'], a: ['statue', 'neutral'], s: ['statue', 'happy'], x: ['statue', 'surprise'], p: ['portrait', 'happy'], n: ['portrait', 'neutral'], q: ['portrait', 'surprise'] }
 const props = (o) => Object.entries(o).map(([name, value]) => ({ name, type: typeof value === 'number' ? 'int' : 'string', value }))
@@ -59,8 +62,13 @@ function zone(c, r, dir) {
 }
 
 rows.forEach((row, r) => [...row].forEach((ch, c) => {
-  if (ch === 'S') add('spawn', c, r)
+  if (ch === '@') {
+    add('spawn', c, r, { layout: 'grand-hall' })
+    add('entrance', c, r)
+  }
+  else if (ch === 'S') add('spawn', c, r)
   else if (ch === 'E') add('exit', c, r)
+  else if (ch === 'A') add('entrance', c, r)
   else if (ch === '?') add('exhibitSlot', c, r)
   else if (ch in PICKUP) add(tutorial ? 'pickup' : 'pickupSlot', c, r, { kind: PICKUP[ch] })
   else if (ch === 'F') add('fake', c, r)

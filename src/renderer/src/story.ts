@@ -57,7 +57,7 @@ export class Story extends Phaser.Scene {
     this.copy.setText(slides[this.page].slice(0, count))
   }
 
-  private leave(): void { this.scene.start('Scan') }
+  private leave(): void { this.scene.start('Scan', {}) }
 
   private next(): void {
     playSound(this, 'ui', 0.22)

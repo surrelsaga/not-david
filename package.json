@@ -2,19 +2,23 @@
   "name": "not-david",
   "version": "0.1.0",
   "private": true,
+  "engines": { "node": ">=22.18" },
   "main": "./out/main/index.js",
   "scripts": {
     "dev": "electron-vite dev",
     "build": "electron-vite build",
     "dist:mac": "electron-vite build && electron-builder --mac dmg --arm64",
+    "dist:win": "test -f build/vc_redist.x64.exe || curl -fsSL -o build/vc_redist.x64.exe https://aka.ms/vs/17/release/vc_redist.x64.exe; electron-vite build && electron-builder --win nsis --x64",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "probe": "PROBE=1 electron-vite dev",
-    "map": "node tools/build-map.mjs && node tools/build-map.mjs maps/tutorial.txt src/renderer/src/maps/tutorial.json"
+    "map": "node tools/build-map.mjs && node tools/build-map.mjs maps/tutorial.txt src/renderer/src/maps/tutorial.json && node tools/build-map.mjs maps/tutorial-mp.txt src/renderer/src/maps/tutorial-mp.json",
+    "server": "node server/index.mjs"
   },
   "dependencies": {
     "@smartspectra/node-sdk": "^3.5.0",
-    "phaser": "^3.90.0"
+    "phaser": "^3.90.0",
+    "ws": "^8.23.2"
   },
   "devDependencies": {
     "electron": "^45.7.0",

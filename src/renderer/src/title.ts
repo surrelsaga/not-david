@@ -52,15 +52,19 @@ export class Title extends Phaser.Scene {
     const menu = menuRows(this, 35, 78, 187, 24, [
       { label: 'Solo', action: () => {
         if (!agreed) { flashBox(); return }
-        startSignals(() => endFaceSession(this.game))
+        startSignals()
         this.scene.start('Story')
       } },
-      { label: 'Multiplayer', tag: 'Coming soon' },
+      { label: 'Multiplayer', action: () => {
+        if (!agreed) { flashBox(); return }
+        startSignals()
+        this.scene.start('Scan', { next: 'multiplayer' })
+      } },
       { label: 'Settings', action: () => { this.scene.pause(); this.scene.launch('Settings', { from: 'Title' }) } },
       { label: 'Quit', action: () => window.close() }
     ], uiText(3))
     // One disclosure row (like HTML <details>): ▸ opens the privacy notice + credits underneath; the agree
-    // checkbox sits at the end of the notice, so you can't tick it without opening it. Solo is locked until ticked.
+    // checkbox sits at the end of the notice. Both play modes require consent.
     let agreed = !!this.registry.get('camera-consent')
     let open = false
     const notice = this.add.graphics()
@@ -76,8 +80,8 @@ export class Title extends Phaser.Scene {
     const details = [
       ...column(38, 'Privacy', [
         'This game uses your laptop camera',
-        'Everything runs on this computer',
-        'Nothing is recorded, saved or sent'
+        'Solo face data stays on this computer',
+        'Multiplayer shares your thief name'
       ]),
       ...column(250, 'Credits', [
         'Face tracking: Presage SmartSpectra',
@@ -94,6 +98,7 @@ export class Title extends Phaser.Scene {
         .fillRect(43, 255, 1, 1).fillRect(44, 253, 1, 2).fillRect(45, 252, 1, 1)
       agreeText.setColor(hex(agreed ? PAL.gold3 : PAL.marble4))
       menu.setTag(0, agreed ? '' : 'Read privacy first')
+      menu.setTag(1, agreed ? '' : 'Read privacy first')
     }
     const toggle = (show = !open) => {
       open = show

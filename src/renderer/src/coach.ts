@@ -4,6 +4,8 @@ import { PAL, hex } from './art/palette'
 export type CoachTarget = { x: number; y: number; width: number; height: number }
 export type CoachSide = 'above' | 'below' | 'right'
 
+export const spotlightAlpha = (time: number): number => 0.78 + Math.sin(time / 145) * 0.22
+
 /** Draw a coach mark in HUD coordinates, optionally spotlighting a target. */
 export function coach(
   scene: Phaser.Scene, viewport: { width: number; height: number },
@@ -61,8 +63,7 @@ export function coach(
 
       g.fillRect(0, 0, width, top).fillRect(0, bottom, width, height - bottom)
         .fillRect(0, top, left, bottom - top).fillRect(right, top, width - right, bottom - top)
-      const alpha = 0.78 + Math.sin(time / 145) * 0.22
-      g.lineStyle(1, PAL.gold3, alpha).strokeRect(left + 0.5, top + 0.5, right - left - 1, bottom - top - 1)
+      g.lineStyle(1, PAL.gold3, spotlightAlpha(time)).strokeRect(left + 0.5, top + 0.5, right - left - 1, bottom - top - 1)
       drawBubble(x, y)
       g.fillStyle(PAL.gold2)
       if (beside) {

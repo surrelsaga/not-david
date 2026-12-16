@@ -15,29 +15,36 @@ type Step =
 const F1 = 608, F2 = 416, F3 = 208
 // Jump x with a sign: +x jumps while moving right past x, -x while moving left past x.
 const LOWER_OUT: Step[] = [
-  { go: 216 }, { wait: true },
-  { go: 440, jumps: [306] }, { wait: true },
+  { go: 280 }, { wait: true },
+  { go: 408, jumps: [306] }, { wait: true },
+  { go: 520 }, { wait: true },
   { go: 632, jumps: [560] }, { wait: true },
+  { go: 744 }, { wait: true },
   { go: 872 }, { wait: true },
 ]
 const MIDDLE_OUT: Step[] = [
   { go: 936 }, { climb: -1, until: F2 - 12 }, { wait: true, for: { x: 888, y: F2 } }, { go: 888 }, { wait: true },
-  { go: 632, jumps: [-794, -686] }, { wait: true }
+  { go: 728, jumps: [-794] }, { wait: true },
+  { go: 632, jumps: [-686] }, { wait: true }
 ]
-const UPPER_OUT: Step[] = [
+const TOP_APPROACH: Step[] = [
   { go: 520 }, { wait: true, for: { x: 424, y: F2 } },
   { go: 424 }, { wait: true },
   { go: 184, jumps: [-400, -350] }, { wait: true },
   { go: 88 }, { climb: -1, until: F3 - 12 }, { wait: true, for: { x: 152, y: F3 } }, { go: 152 }, { wait: true },
   // floor 3, outbound
   { go: 264, jumps: [182] }, { wait: true },
-  { go: 504, jumps: [276, 360] }, { wait: true, for: { x: 680, y: 144 } },
-  { go: 680, jumps: [548, 612] }, { wait: true },
-  { go: 824, jumps: [708] }, { wait: true },
-  { go: 904 }, { go: 824 }, { wait: true },
-  // floor 3, back
-  { go: 680, jumps: [-756] }, { wait: true },
+  { go: 440, jumps: [276, 360] }, { wait: true },
+]
+const STEPS_OUT: Step[] = [
+  { go: 504 }, { wait: true, for: { x: 680, y: 144 } },
+  { go: 584, jumps: [548] }, { wait: true },
+  { go: 680, jumps: [612] }, { wait: true },
+]
+const STEPS_BACK: Step[] = [
   { go: 504, jumps: [-668] }, { wait: true, for: { x: 264, y: F3 } },
+]
+const TOP_BACK: Step[] = [
   { go: 264, jumps: [-424, -344] }, { wait: true },
   { go: 152, jumps: [-252] }, { wait: true },
   { go: 88 }, { climb: 1, until: F2 }, { wait: true, for: { x: 184, y: F2 } }, { go: 184 }, { wait: true },
@@ -51,9 +58,11 @@ const MIDDLE_BACK: Step[] = [
   { go: 936 }, { climb: 1, until: F1 }, { wait: true, for: { x: 872, y: F1 } }, { go: 872 }, { wait: true },
 ]
 const LOWER_BACK: Step[] = [
+  { go: 744 }, { wait: true },
   { go: 632, jumps: [-698] }, { wait: true },
-  { go: 440 }, { wait: true },
-  { go: 216, jumps: [-366] }, { wait: true },
+  { go: 520 }, { wait: true },
+  { go: 408 }, { wait: true },
+  { go: 280, jumps: [-366] }, { wait: true },
   { go: 40 }
 ]
 
@@ -70,15 +79,19 @@ export class Bot {
       return
     }
 
-    const floor = level.painting?.y
-    this.route = [...LOWER_OUT]
-    if (floor !== F1) {
-      this.route.push(...MIDDLE_OUT)
-      if (floor !== F2) this.route.push(...UPPER_OUT)
-      this.route.push(...MIDDLE_BACK)
+    const painting = level.painting!
+    this.route = [...LOWER_OUT, ...MIDDLE_OUT, ...TOP_APPROACH]
+    if (painting.y === F3) {
+      this.route.push({ go: painting.x }, { go: 440 }, { wait: true })
+    } else {
+      this.route.push(...STEPS_OUT)
+      if (painting.y === 144) this.route.push({ go: painting.x }, { go: 680 }, { wait: true })
+      else this.route.push({ go: 824, jumps: [708] }, { wait: true },
+        { go: painting.x }, { go: 824 }, { wait: true }, { go: 680, jumps: [-756] }, { wait: true })
+      this.route.push(...STEPS_BACK)
     }
-    this.route.push(...LOWER_BACK)
-    console.log(`[bot] seed ${level.seed}, real painting at ${level.painting?.x},${floor}`)
+    this.route.push(...TOP_BACK, ...MIDDLE_BACK, ...LOWER_BACK)
+    console.log(`[bot] seed ${level.seed}, real painting at ${painting.x},${painting.y}`)
   }
 
   private i = 0

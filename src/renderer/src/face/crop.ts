@@ -1,6 +1,7 @@
 import type { HeadPose } from '../signals/types'
+import { FACE_W, FACE_H } from '../../../shared/face-tile.mjs'
 
-export const FACE_W = 48, FACE_H = 60
+export { FACE_W, FACE_H }
 export type Look = 'skin' | 'stone' | 'paint'
 
 const OUTLINE = '#0e0b1a'

@@ -24,7 +24,7 @@ export function menuRows(
     const label = scene.add.text(x + 19, cy, row.label, style).setOrigin(0, 0.5)
     const tag = scene.add.text(x + width - 8, cy, row.tag ?? '', style).setOrigin(1, 0.5)
     if (row.action) box.setInteractive({ useHandCursor: true })
-      .on('pointerover', () => select(i))
+    box.on('pointerover', () => select(i))
       .on('pointerdown', () => { select(i); activate() })
     return { box, marker, label, tag }
   })
@@ -34,11 +34,11 @@ export function menuRows(
     label.setColor(hex(i === selected ? PAL.gold3 : rows[i].action ? PAL.marble4 : PAL.marble2))
     tag.setColor(hex(PAL.marble2))
   })
-  const select = (i: number) => {
+  const select = (i: number, sound = true) => {
     if (i === selected) return
     selected = i
     refresh()
-    playSound(scene, 'ui', 0.22)
+    if (sound) playSound(scene, 'ui', 0.22)
   }
   const activate = () => {
     playSound(scene, 'ui', 0.22)
@@ -53,6 +53,12 @@ export function menuRows(
       let next = selected
       do { next = (next + direction + rows.length) % rows.length } while (!rows[next].action)
       select(next)
+    },
+    setAction(i: number, action: () => void) {
+      if (rows[i].action) return
+      rows[i].action = action
+      views[i].box.setInteractive({ useHandCursor: true })
+      refresh()
     },
     setLabel(i: number, label: string) { views[i].label.setText(label) },
     setTag(i: number, tag: string) { views[i].tag.setText(tag) }

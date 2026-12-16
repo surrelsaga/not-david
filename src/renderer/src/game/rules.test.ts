@@ -1,12 +1,188 @@
 import { expect, test } from 'vitest'
+import { facePresent } from '../signals/messages'
+import { activeDistraction, DISTRACTIONS } from '../../../shared/distractions.mjs'
 import tutorialMap from '../maps/tutorial.json'
 import map from '../maps/grand-hall.json'
-import { exhibitAt, inRect, LESSON_AWAY, guardOver, levelFromTiled, newState, respawn, step, topFace, TUNE, type Input, type State } from './rules'
+import { exhibitAt, inRect, LESSON_AWAY, guardOver, levelFromTiled, matchAlarmReadyAt, matchGuard, newState, respawn, step, syncMatchGuards, topFace, TUNE, type Input, type State } from './rules'
 
 const level = levelFromTiled(map)
 const ex = level.exhibits.find((e) => e.y === level.spawn.y && e.face)! // first face exhibit on floor 1
 const g1 = level.guards.findIndex((g) => g.zone.y + g.zone.h === ex.y) // the floor-1 guard
 const idle: Input = { x: ex.x, y: ex.y, moving: false, blink: false, headMoved: false, talkStarted: false, face: ex.face ?? null, eyesClosed: false, faceOk: true }
+
+test('a distraction leaves suspicion and catches to the face and movement rules', () => {
+  const match = levelFromTiled(map, 1234, 0)
+  const now = 6
+  const baseline = newState(match)
+  syncMatchGuards(baseline, match, now, [])
+  const stand = match.exhibits.find((exhibit) =>
+    exhibit.kind === 'statue' && guardOver(baseline, match, exhibit)?.g.phase === 'watch')!
+  expect(stand).toBeDefined()
+  for (const kind of DISTRACTIONS) {
+    for (const moving of [false, true]) {
+      const clean = newState(match)
+      const distracted = newState(match)
+      for (const state of [clean, distracted]) {
+        syncMatchGuards(state, match, now, [])
+        state.sus = 90
+      }
+      const input = { ...idle, ...stand, face: stand.face!, moving }
+      expect(activeDistraction({ kind, from: 'The Fox', expiresAt: 4000 }, 1)?.kind).toBe(kind)
+      expect(step(distracted, match, input, 0.05)).toEqual(step(clean, match, input, 0.05))
+      expect([distracted.sus, distracted.over, distracted.catches]).toEqual([90, moving ? 'caught' : null, Number(moving)])
+    }
+  }
+})
+
+test('match guards agree through catches, respawns and local double takes', () => {
+  const aLevel = levelFromTiled(map, 1234, 0), bLevel = levelFromTiled(map, 1234, 1)
+  const a = newState(aLevel, () => 0), b = newState(bLevel, () => 0.9)
+  const phases = (s: State) => s.guards.map(({ phase, phaseLeft, watchT }) => ({ phase, phaseLeft, watchT }))
+  for (let t = 0; t < 45; t += 0.1) {
+    syncMatchGuards(a, aLevel, t, [])
+    syncMatchGuards(b, bLevel, t, [])
+    if (a.over) respawn(a, aLevel)
+    step(a, aLevel, { ...idle, ...aLevel.spawn, moving: true, faceOk: false }, 0.1)
+    const stand = bLevel.exhibits.find((e) => e.kind === 'statue' && e.face && guardOver(b, bLevel, e)?.g.phase === 'watch')
+    if (stand) {
+      b.sus = TUNE.doubleTakeAt
+      step(b, bLevel, { ...idle, ...stand, face: stand.face!, faceOk: false }, 0.1)
+    }
+    expect(phases(a)).toEqual(phases(b))
+  }
+  expect(a.catches).toBeGreaterThan(0)
+  expect(b.catches).toBe(0)
+})
+
+test('a match heart and lantern respawn each protect the thief for at least two seconds', () => {
+  const match = levelFromTiled(map, 1234, 0)
+  const state = newState(match)
+  const input = { ...idle, ...match.spawn, moving: true }
+  const guard = guardOver(state, match, input)!.g
+  guard.phase = 'watch'
+  guard.phaseLeft = 0.5
+
+  state.hearts = 1
+  expect(step(state, match, input, 0.1)).toContain('heartUsed')
+  expect(state.catches).toBe(1)
+  expect(state.invisibility).toBe(2)
+  expect(step(state, match, input, 1.9)).toEqual([])
+  expect(state.catches).toBe(1)
+  step(state, match, input, 0.2)
+  expect(state.over).toBe('caught')
+
+  const checkpoint = respawn(state, match)
+  expect(checkpoint.x).toBe(match.spawn.x)
+  expect(guard.phase).toBe('watch')
+  expect(state.invisibility).toBe(2)
+  step(state, match, input, 1.9)
+  expect(state.over).toBeNull()
+  expect(state.catches).toBe(2)
+  step(state, match, input, 0.2)
+  expect(state.catches).toBe(3)
+})
+
+test('a match heart and lantern respawn protect the thief until the current long watch ends', () => {
+  const match = levelFromTiled(map, 1234, 0)
+  const input = { ...idle, ...match.spawn, moving: true }
+  const start = 0
+  const alarms = [start]
+  for (const hearts of [0, 1]) {
+    const state = newState(match)
+    const guardIndex = match.guards.indexOf(guardOver(state, match, input)!.def)
+    let now = start
+    while (matchGuard(match.seed!, guardIndex, now, alarms, match.guards[guardIndex].warning).phase !== 'watch') now += 0.1
+    syncMatchGuards(state, match, now, alarms)
+    const remaining = state.guards[guardIndex].phaseLeft
+    expect(remaining).toBeGreaterThan(2.1)
+
+    state.hearts = hearts
+    step(state, match, input, 0)
+    if (!hearts) respawn(state, match)
+    expect(state.invisibility).toBeCloseTo(remaining)
+
+    syncMatchGuards(state, match, now + 2.1, alarms)
+    expect(state.guards[guardIndex].phase).toBe('watch')
+    step(state, match, input, 2.1)
+    expect(state.catches).toBe(1)
+
+    const end = now + remaining + 0.01
+    syncMatchGuards(state, match, end, alarms)
+    expect(state.guards[guardIndex].phase).toBe('away')
+    step(state, match, input, end - now - 2.1)
+    expect(state.invisibility).toBe(0)
+    expect(state.catches).toBe(1)
+  }
+})
+
+test('server alarm timestamps extend the next watch for every guard equally', () => {
+  const seed = 1234, alarms = [1, 1.5].map((at) => matchAlarmReadyAt(at, at))
+  const aLevel = levelFromTiled(map, seed, 0), bLevel = levelFromTiled(map, seed, 3)
+  const a = newState(aLevel), b = newState(bLevel)
+  for (let i = 0; i < aLevel.guards.length; i++) {
+    let t = 1.5
+    while (matchGuard(seed, i, t, []).phase !== 'watch') t += 0.01
+    const base = matchGuard(seed, i, t, [])
+    expect(matchGuard(seed, i, t, alarms).phaseLeft - base.phaseLeft).toBeCloseTo(TUNE.doubleTake * 2)
+    expect(matchGuard(seed, i, t, [t + 0.1])).toEqual(base)
+    expect(matchGuard(seed, i, t, [matchAlarmReadyAt(t - 0.8, t - 0.8)])).toEqual(base)
+    const after = t + base.phaseLeft + 0.1
+    syncMatchGuards(a, aLevel, after, alarms)
+    syncMatchGuards(b, bLevel, after, [...alarms])
+    expect(a.guards).toEqual(b.guards)
+    expect(a.guards[i].phase).toBe('watch')
+    expect(matchGuard(seed, i, after, []).phase).toBe('away')
+  }
+})
+
+test('an alarm arriving more than three seconds late extends the next unstarted watch', () => {
+  const seed = 1234, index = 0
+  let time = 0
+  while (matchGuard(seed, index, time, []).phase !== 'watch') time += 0.01
+  const first = matchGuard(seed, index, time, [])
+  const receivedAt = time + first.phaseLeft + 0.1
+  const caughtAt = first.watchStart! - 1.1
+  expect(receivedAt - caughtAt).toBeGreaterThan(3)
+  expect(matchGuard(seed, index, receivedAt, [])).toMatchObject({ phase: 'away' })
+  const alarms = [matchAlarmReadyAt(caughtAt, receivedAt)]
+  expect(matchGuard(seed, index, receivedAt, alarms)).toEqual(matchGuard(seed, index, receivedAt, []))
+  expect(matchGuard(seed, index, time, alarms)).toEqual(first)
+
+  time = receivedAt
+  while (matchGuard(seed, index, time, []).phase !== 'watch') time += 0.01
+  const next = matchGuard(seed, index, time, [])
+  expect(matchGuard(seed, index, time, alarms)).toEqual({ ...next, phaseLeft: next.phaseLeft + TUNE.doubleTake })
+})
+
+test('four thieves have distinct exits, shared layouts and personal pickups', () => {
+  const levels = Array.from({ length: 4 }, (_, i) => levelFromTiled(map, 1234, i))
+  const entrances = levels.map(({ spawn }) => spawn.x)
+  expect(new Set(entrances).size).toBe(4)
+  expect(Math.max(...entrances) - Math.min(...entrances)).toBeLessThanOrEqual(64)
+  for (const level of levels) {
+    expect(level.exit).toEqual(level.spawn)
+    expect(exhibitAt(level, level.spawn)).toBeUndefined()
+    expect(level.painting).toEqual(levels[0].painting)
+    expect(level.pickups).toEqual(levels[0].pickups)
+    expect(level.pickups!.filter(({ kind }) => kind === 'coin')).toHaveLength(15)
+    expect(level.pickups!.filter(({ kind }) => kind !== 'coin').map(({ kind }) => kind)).toEqual(['heart'])
+  }
+  const [aLevel, bLevel] = levels, a = newState(aLevel), b = newState(bLevel)
+  const coin = aLevel.pickups!.find(({ kind }) => kind === 'coin')!
+  expect(step(a, aLevel, { ...idle, ...coin }, 0.1)).toContain('coin')
+  step(a, aLevel, { ...idle, ...coin }, 0.1)
+  respawn(a, aLevel)
+  expect(a.coins).toBe(1)
+  expect(b.coins).toBe(0)
+  expect(b.usedPickups.size).toBe(0)
+  step(b, bLevel, { ...idle, ...coin }, 0.1)
+  expect(b.coins).toBe(1)
+  a.loot = true
+  step(a, aLevel, { ...idle, ...bLevel.exit }, 0.1)
+  expect(a.over).toBeNull()
+  step(a, aLevel, { ...idle, ...aLevel.exit }, 0.1)
+  expect(a.over).toBe('escaped')
+})
 
 /** State where the floor-1 guard is mid-watch and every other guard is far from turning. */
 function watching(watchLeft = 3): State {
@@ -41,6 +217,7 @@ test('a mummy with open eyes starts gaining suspicion after grace and gets caugh
 })
 
 test('armour ignores blinks and faces, but repeated head movement gets caught', () => {
+  const level = levelFromTiled(map, 1234)
   const armour = level.exhibits.find((e) => e.kind === 'armour')!
   const s = newState(level)
   const guard = guardOver(s, level, armour)!.g
@@ -98,11 +275,62 @@ test('blink, talk add suspicion; 50% double-takes that guard once; 100% is caugh
   expect(s.catches).toBe(1)
 })
 
-test('losing the face while lit pauses and costs nothing', () => {
-  const s = watching(); step(s, level, { ...idle, faceOk: false, blink: true, moving: true }, 1)
-  expect(s.paused).toBe(true)
-  expect(s.over).toBeNull()
-  expect(s.sus).toBe(0)
+test('camera warm-up skips face checks in solo but still raises suspicion in a match', () => {
+  const input = { ...idle, faceOk: false, cameraStarting: true }
+  const solo = watching()
+  expect(step(solo, level, input, 0.2)).toEqual([])
+  expect(solo.sus).toBe(0)
+  expect(step(solo, level, { ...input, cameraStarting: false }, 0.2)).toContain('lostFace')
+
+  const match = levelFromTiled(map, 1234, 0)
+  const state = newState(match)
+  syncMatchGuards(state, match, 6, [])
+  const stand = match.exhibits.find((exhibit) =>
+    exhibit.kind === 'statue' && guardOver(state, match, exhibit)?.g.phase === 'watch')!
+  guardOver(state, match, stand)!.g.watchT = 1
+  expect(step(state, match, { ...input, ...stand }, 0.2)).toContain('lostFace')
+  expect(state.sus).toBeCloseTo(3)
+})
+
+test('a reconnect adds no suspicion in a match, a lost face does', () => {
+  const match = levelFromTiled(map, 1234, 0)
+  const run = (reconnecting: boolean) => {
+    const state = newState(match)
+    syncMatchGuards(state, match, 6, [])
+    const stand = match.exhibits.find((exhibit) =>
+      exhibit.kind === 'statue' && guardOver(state, match, exhibit)?.g.phase === 'watch')!
+    guardOver(state, match, stand)!.g.watchT = 1
+    step(state, match, { ...idle, ...stand, faceOk: false, reconnecting }, 0.2)
+    return state.sus
+  }
+  expect(run(true)).toBe(0)
+  expect(run(false)).toBeCloseTo(3)
+})
+
+test('solo charges for a lost face after grace until Away pauses the scene', () => {
+  const s = watching()
+  s.guards[g1].watchT = 0
+  const input = { ...idle, faceOk: false }
+  expect(step(s, level, input, TUNE.grace)).toEqual([])
+  expect(step(s, level, input, 0.2)).toContain('lostFace')
+  expect(s.sus).toBeCloseTo(3)
+  expect(s.reason).toBe('Your face left the camera.\nStay in frame.')
+  const time = s.time
+  expect(step(s, level, { ...input, away: true }, 1)).toEqual([])
+  expect(s.time).toBe(time)
+  expect(s.sus).toBeCloseTo(3)
+})
+
+test('stale metrics skip pose and expression checks while Away is opening', () => {
+  const faceOk = facePresent({ ready: true, validationCode: 16, lastFaceAt: performance.now() - 700 })
+  const events = step(watching(), level, { ...idle, faceOk, headMoved: true, face: null }, 0.1)
+  expect(events).toEqual(['lostFace'])
+})
+
+test('a camera warning still allows face checks', () => {
+  const s = watching()
+  expect(step(s, level, { ...idle, faceOk: facePresent({ ready: true, validationCode: 5, lastFaceAt: performance.now() }), blink: true }, 0.01)).toContain('blink')
+  expect(s.sus).toBe(TUNE.blink)
 })
 
 test('eyes dry under the light and blink on their own', () => {
@@ -406,7 +634,7 @@ test('seeded Hall pick-ups stay away from the entrance and never share a light',
 test('different hall seeds change which optional stands appear', () => {
   const positions = (seed: number) => levelFromTiled(map, seed).exhibits.map(({ x, y }) => [x, y])
   expect(positions(1234)).not.toEqual(positions(5678))
-  expect(positions(1234)).toHaveLength(level.exhibits.length + 3)
+  expect(positions(1234)).toHaveLength(level.exhibits.length + 2)
 })
 
 test.each([1234, 1200, 9012])('seed %i has one real painting and two disposable fakes', (seed) => {
@@ -445,7 +673,7 @@ test('invisibility skips movement, face validation and other checks under a watc
   s.invisibility = 4
   const position = { ...idle, x: ex.x + 40, moving: true, blink: true, faceOk: false }
   expect(step(s, level, position, 4)).toEqual([])
-  expect(s).toMatchObject({ invisibility: 0, paused: false, over: null, blinks: 0, sus: 0, dry: 0 })
+  expect(s).toMatchObject({ invisibility: 0, over: null, blinks: 0, sus: 0, dry: 0 })
   step(s, level, { ...position, faceOk: true }, 0.01)
   expect(s.over).toBe('caught')
 })
@@ -461,4 +689,19 @@ test('a used pick-up stays gone after a lantern reset and returns in a fresh run
   expect(s.speed).toBe(0)
   expect(step(s, hall, position, 0.01)).not.toContain('speed')
   expect(step(newState(hall), hall, position, 0.01)).toContain('speed')
+})
+
+test.each([false, true])('a match charges for a lost face and catches exposed thieves with away=%s', (away) => {
+  const match = levelFromTiled(map, 1234, 0)
+  const state = newState(match)
+  syncMatchGuards(state, match, 6, [])
+  const stand = match.exhibits.find((exhibit) =>
+    exhibit.kind === 'statue' && guardOver(state, match, exhibit)?.g.phase === 'watch')!
+  const guard = guardOver(state, match, stand)!.g
+  guard.watchT = 1
+  const input = { ...idle, ...stand, away, faceOk: false }
+  expect(step(state, match, input, 0.1)).toContain('lostFace')
+  expect(state.sus).toBeCloseTo(1.5)
+  step(state, match, { ...input, moving: true }, 0.1)
+  expect(state.over).toBe('caught')
 })
