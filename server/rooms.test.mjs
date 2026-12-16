@@ -404,28 +404,46 @@ describe('room server', () => {
     await rejectEscape()
   })
 
-  it.each(['drops unsaved loot', 'keeps saved loot', 'keeps loot with a heart'])('%s on a catch', async (behavior) => {
+  it.each(['drops unsaved loot', 'drops loot saved at a lantern', 'keeps loot with a heart'])('%s on a caught message', async (behavior) => {
     const { host, guest, level } = await startPair()
     const stateAt = async (position) => {
       report(host, position)
       return (await guest.next()).state
     }
     expect((await stateAt(level.painting)).loot).toBe(true)
-    if (behavior === 'keeps saved loot') await stateAt(level.checkpoints[0])
+    if (behavior === 'drops loot saved at a lantern') await stateAt(level.checkpoints[0])
     if (behavior === 'keeps loot with a heart') await stateAt(level.pickups.find(({ kind }) => kind === 'heart'))
     await stateAt(level.exit)
     host.send({ type: 'caught' })
     for (const client of [host, guest]) expect(await client.next()).toMatchObject({ type: 'caught' })
 
-    if (behavior !== 'keeps loot with a heart') {
+    const rejectEscape = async () => {
       host.send({ type: 'escaped' })
       expect(await host.next()).toMatchObject({ type: 'escape-rejected' })
-      const checkpoint = behavior === 'keeps saved loot' ? level.checkpoints[0] : level.exit
-      expect((await stateAt(checkpoint)).loot).toBe(behavior === 'keeps saved loot')
+    }
+    if (behavior !== 'keeps loot with a heart') {
+      await rejectEscape()
+      expect((await stateAt(level.checkpoints[0])).loot).toBe(false)
+      await stateAt(level.exit)
+      await rejectEscape()
+      expect((await stateAt(level.painting)).loot).toBe(true)
       await stateAt(level.exit)
     }
     host.send({ type: 'escaped' })
-    expect(await host.next()).toMatchObject({ type: behavior === 'drops unsaved loot' ? 'escape-rejected' : 'ranking' })
+    expect(await host.next()).toMatchObject({ type: 'ranking' })
+  })
+
+  it('drops loot saved at a lantern on a caught state and lets the thief retake it', async () => {
+    const { host, guest, level } = await startPair()
+    const stateAt = async (position, fields) => {
+      report(host, position, fields)
+      return (await guest.next()).state
+    }
+    expect((await stateAt(level.painting)).loot).toBe(true)
+    expect((await stateAt(level.checkpoints[0])).loot).toBe(true)
+    expect(await stateAt(level.exit, { caught: true, loot: true })).toMatchObject({ caught: true, loot: false })
+    expect((await stateAt(level.checkpoints[0], { loot: true })).loot).toBe(false)
+    expect((await stateAt(level.painting)).loot).toBe(true)
   })
 
   it('relays state and alarms within a room and ranks escapes after the host leaves', async () => {

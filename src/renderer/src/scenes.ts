@@ -1163,6 +1163,7 @@ export class Hud extends Phaser.Scene {
   private caught!: Phaser.GameObjects.Container
   private caughtCam!: Phaser.GameObjects.Image
   private reason!: Phaser.GameObjects.Text
+  private droppedLoot!: Phaser.GameObjects.Text
   private controls!: Phaser.GameObjects.Text
   private notice!: Phaser.GameObjects.Text
   private renderDistraction?: ReturnType<typeof distractionView>
@@ -1337,16 +1338,21 @@ export class Hud extends Phaser.Scene {
     const removeCaughtCam = Phaser.Textures.Events.REMOVE_KEY + 'caughtcam'
     this.textures.on(removeCaughtCam, detachCaughtFace)
     this.events.once('shutdown', () => this.textures.off(removeCaughtCam, detachCaughtFace))
-    this.reason = this.add.text(36, -1, '', {
+    const tutorial = heist.isTutorial || heist.isMpTutorial
+    this.reason = this.add.text(36, tutorial ? -1 : -8, '', {
       ...smallText, align: 'center', wordWrap: { width: 216 }
     }).setOrigin(0.5)
+    this.droppedLoot = this.add.text(36, 16, `You dropped the ${lootName(heist.theme)}. Go back for it.`, {
+      ...smallText, align: 'center', wordWrap: { width: 216 }
+    }).setOrigin(0.5).setVisible(false)
     this.caught = this.add.container(W / 2, H / 2, [
       this.add.rectangle(0, 0, 312, 104, C.night0).setStrokeStyle(2, C.gold1),
       this.add.rectangle(-110, 0, 52, 64, C.night2).setStrokeStyle(1, C.night5),
       this.caughtCam,
-      this.add.text(36, -26, `${this.registry.get('thief') ?? 'The Shadow'} CAUGHT`, { ...textStyle(3), color: '#e8b84a' }).setOrigin(0.5),
+      this.add.text(36, tutorial ? -26 : -32, `${this.registry.get('thief') ?? 'The Shadow'} CAUGHT`, { ...textStyle(3), color: '#e8b84a' }).setOrigin(0.5),
       this.reason,
-      this.add.text(36, 25, 'SPACE  try again from the lantern', {
+      this.droppedLoot,
+      this.add.text(36, tutorial ? 25 : 37, 'SPACE  try again from the lantern', {
         ...smallText, align: 'center', color: '#9ec0e8'
       }).setOrigin(0.5)
     ]).setDepth(31).setVisible(false)
@@ -1409,6 +1415,7 @@ export class Hud extends Phaser.Scene {
     if (this.caughtCam.texture !== this.textures.get(texture)) this.caughtCam.setTexture(texture).setDisplaySize(48, 60)
     if (heist.caughtPanel) {
       if (this.reason.text !== s.reason) this.reason.setText(s.reason)
+      this.droppedLoot.setVisible(s.loot && !heist.isTutorial && !heist.isMpTutorial)
     }
   }
 }

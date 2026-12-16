@@ -292,6 +292,7 @@ function caught(s: State, level: Level, at: Pt, why: string, ev: Event[], rnd: (
 /** Back to the last checkpoint after being caught: fresh guards, calm meters. */
 export function respawn(s: State, level: Level, rnd = Math.random, tutorial = false): Pt {
   resetGuards(s, level, rnd)
+  if (!tutorial) s.checkpoint.loot = false
   s.loot = s.checkpoint.loot
   s.speed = 0
   s.invisibility = matchRecovery(s, level, s.checkpoint)

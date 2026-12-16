@@ -4,7 +4,7 @@ import { WebSocket, WebSocketServer } from 'ws'
 import { MAX_MESSAGE_BYTES, MAX_PLAYERS, MIN_MATCH_SECONDS, ROOM_LETTERS, lootName, parseClientMessage } from '../src/shared/protocol.mts'
 
 import { canAfford, coinInReach, DISTRACTION_MS, priceFor } from '../src/shared/distractions.mts'
-import { checkpointInReach, exitInReach, levelFromTiled, paintingInReach } from '../src/shared/heist-rules.mts'
+import { exitInReach, levelFromTiled, paintingInReach } from '../src/shared/heist-rules.mts'
 import hall from '../src/renderer/src/maps/grand-hall.json' with { type: 'json' }
 import egypt from '../src/renderer/src/maps/egyptian-wing.json' with { type: 'json' }
 
@@ -220,14 +220,14 @@ export function createRoomServer({
           const level = levelFromTiled(maps[start.map], start.seed, 0)
           room.match = {
             startAt: start.startAt, alarmCount: 0, standings: room.members.map(({ id }) => ({ id })),
-            painting: level.painting, fakes: level.fakes, checkpoints: level.checkpoints,
+            painting: level.painting, fakes: level.fakes,
             leaderId: null, recentLogs: new Map(),
             coins: level.pickups.filter(({ kind }) => kind === 'coin'),
             heart: level.pickups.find(({ kind }) => kind === 'heart')
           }
           for (const [index, member] of room.members.entries()) {
             member.exit = level.entrances[index]
-            member.hasLoot = member.checkpointLoot = false
+            member.hasLoot = false
             member.hasHeart = member.usedHeart = false
             member.bank = 0
             member.collected = new Set()
@@ -290,7 +290,7 @@ export function createRoomServer({
             broadcastLobby(room)
           } else if (standing.escapedAt === undefined && message.type === 'state') {
             const state = message.state
-            const { painting, fakes, checkpoints, coins, heart } = room.match
+            const { painting, fakes, coins, heart } = room.match
             const before = player.bank
             if (!state.caught) {
               if (painting && paintingInReach(painting, state)) {
@@ -312,12 +312,8 @@ export function createRoomServer({
                 player.bank++
               })
             }
-            // The client saves the checkpoint before the guard can catch it on that tick.
-            if ((!state.caught || !player.state?.caught) && checkpoints.some((point) => checkpointInReach(point, state))) {
-              player.checkpointLoot = player.hasLoot
-            }
             if (state.caught) {
-              player.hasLoot = player.checkpointLoot
+              player.hasLoot = false
               if (!player.reportedCaught) broadcastActivity(room, 'caught', player.id)
             }
             player.reportedCaught = state.caught
@@ -329,7 +325,7 @@ export function createRoomServer({
             const savedByHeart = player.hasHeart && !player.state?.caught
             player.hasHeart = false
             if (savedByHeart) broadcastActivity(room, 'heart', player.id)
-            else player.hasLoot = player.checkpointLoot
+            else player.hasLoot = false
             if (player.state) {
               player.state = { ...player.state, loot: player.hasLoot, caught: !savedByHeart }
             }

@@ -340,7 +340,7 @@ test('eyes dry under the light and blink on their own', () => {
   expect(ev).toContain('autoBlink')
 })
 
-test('checkpoint, loot, caught → respawn at checkpoint with loot; exit escapes', () => {
+test('a thief respawns at the lantern and must retake the loot to escape', () => {
   const s = watching()
   s.guards[g1].phase = 'away'
   const [cpA, cpB] = level.checkpoints
@@ -351,9 +351,12 @@ test('checkpoint, loot, caught → respawn at checkpoint with loot; exit escapes
   step(s, level, { ...idle, ...cpB }, 0.01)
   s.over = 'caught'
   expect(respawn(s, level)).toMatchObject(cpB)
-  expect(s.loot).toBe(true)
+  expect(s.loot).toBe(false)
   expect(s.over).toBeNull()
   s.guards.forEach((g) => { g.phase = 'away'; g.phaseLeft = 99 })
+  step(s, level, { ...idle, ...level.exit }, 0.01)
+  expect(s.over).toBeNull()
+  expect(step(s, level, { ...idle, x: painting.x, y: painting.y + 32 }, 0.01)).toContain('loot')
   step(s, level, { ...idle, ...level.exit }, 0.01)
   expect(s.over).toBe('escaped')
 })
