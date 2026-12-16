@@ -638,13 +638,11 @@ export class Heist extends Phaser.Scene {
   }
 
   headTexture(): string {
-    return this.isMpTutorial && usingCamera ? artKey('stoneHead') : localHeadTexture()
+    return localHeadTexture()
   }
 
   private drawLocalHead(look?: 'statue' | 'portrait'): void {
-    if (!this.isMpTutorial || !usingCamera) {
-      updateFace(this.game, look === 'statue' ? 'stone' : look === 'portrait' ? 'paint' : 'skin', this.time.now)
-    }
+    updateFace(this.game, look === 'statue' ? 'stone' : look === 'portrait' ? 'paint' : 'skin', this.time.now)
     const head = this.headTexture()
     if (this.thief.face.texture.key !== head) this.thief.face.setTexture(head).setDisplaySize(HEAD_W, HEAD_H)
   }
