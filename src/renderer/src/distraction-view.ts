@@ -6,11 +6,6 @@ import { DISTRACTION_MS, type IncomingDistraction } from '../../shared/distracti
 import type { Pt } from './game/rules'
 import { isMuted, playSound } from './audio'
 
-const flySetting = 'fly-distraction'
-
-export const fliesEnabled = (): boolean => localStorage.getItem(flySetting) !== 'off'
-export const toggleFlies = (): void => localStorage.setItem(flySetting, fliesEnabled() ? 'off' : 'on')
-
 const spiders = [
   { x: 0.50, y: 0.50, delay: 0.00, scale: 2, big: true },
   { x: 0.25, y: 0.62, delay: 0.00, scale: 1, big: false },

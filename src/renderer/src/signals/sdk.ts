@@ -10,6 +10,16 @@ let sdk: SmartSpectraSDK | undefined
 let started: Promise<void> | undefined
 let stopping: Promise<void> | undefined
 let requestId = 0
+let terminalTimer: ReturnType<typeof setTimeout> | undefined
+
+export type CameraEnd = 'retry' | 'slow' | 'network' | 'retryNetwork'
+
+// The renderer bridge also carries code and retryable on rejected start acknowledgements.
+export function cameraFailure({ code, retryable }: { code?: unknown; retryable?: unknown }): CameraEnd {
+  if (code === SmartSpectraErrorCode.kSustainedLowFrameRate) return 'slow'
+  if (code === SmartSpectraErrorCode.kNetworkError) return retryable === true ? 'retryNetwork' : 'network'
+  return 'retry'
+}
 
 export const sdkSignals: Signals = {
   ready: false,
@@ -33,6 +43,9 @@ function resetSignals(): void {
     video.srcObject = null
     video.load()
   }
+  clearTimeout(terminalTimer)
+  terminalTimer = undefined
+  sdkSignals.lastFaceAt = undefined
   session.reset(sdkSignals)
 }
 
@@ -43,7 +56,7 @@ function clearSession(): void {
   started = undefined
 }
 
-async function connect(onCameraEnded: (manualRestart: boolean) => void, onCameraReady: () => void): Promise<void> {
+async function connect(onCameraEnded: (reason: CameraEnd) => void, onCameraReady: () => void): Promise<void> {
   const apiKey = import.meta.env.RENDERER_VITE_PRESAGE_API_KEY
   const instance = new SmartSpectraSDK({
     apiKey,
@@ -53,15 +66,25 @@ async function connect(onCameraEnded: (manualRestart: boolean) => void, onCamera
   sdk = instance
   let frame = DEFAULT_FRAME
   const isCurrent = () => sdk === instance && !stopping
+  let running = false
+  const markRunning = () => {
+    if (running) return
+    running = true
+    onCameraReady()
+  }
   const endIfCurrent = (reason: string) => {
     if (!isCurrent()) return
     console.warn('[sdk] camera ended:', reason)
-    onCameraEnded(false)
+    onCameraEnded('retry')
   }
 
   instance.on('processingStatus', (status) => {
-    if (status === ProcessingStatus.kStopping) endIfCurrent('kStopping')
-    if (status === ProcessingStatus.kError) endIfCurrent('kError')
+    if (!isCurrent() || terminalTimer !== undefined) return
+    // A recovered service may report no face for a long time before the first face packet.
+    if (status === ProcessingStatus.kRunning) return markRunning()
+    if (status !== ProcessingStatus.kStopping && status !== ProcessingStatus.kError) return
+    // Keep the SDK listeners alive for the terminal error before tearing down and retrying.
+    terminalTimer = setTimeout(() => endIfCurrent(`status ${status}`), 2000)
   })
 
   instance.on('streamAvailable', (stream) => {
@@ -88,19 +111,17 @@ async function connect(onCameraEnded: (manualRestart: boolean) => void, onCamera
     if (!isCurrent()) return
     const face = decodeMetrics(buffer).face
     if (!face) return
+    sdkSignals.lastFaceAt = performance.now()
     applyFace(session.face, face, frame)
     if (!sdkSignals.ready) {
       sdkSignals.ready = true
-      onCameraReady()
+      markRunning()
     }
   })
-  instance.on('error', (code) => {
-    // The terminal reason can arrive after kStopping. The attempt owner filters stale callbacks.
-    if (code === SmartSpectraErrorCode.kSustainedLowFrameRate) {
-      onCameraEnded(true)
-      return
-    }
+  instance.on('error', (code, _message, retryable) => {
     if (!isCurrent()) return
+    const reason = cameraFailure({ code, retryable })
+    if (reason !== 'retry') return onCameraEnded(reason)
     if (code === SmartSpectraErrorCode.kInputUnavailable || code === SmartSpectraErrorCode.kProcessingFailed) {
       endIfCurrent(`SDK error ${code}`)
     } else {
@@ -111,7 +132,7 @@ async function connect(onCameraEnded: (manualRestart: boolean) => void, onCamera
   await instance.start()
 }
 
-export function startSdk(onCameraEnded: (manualRestart: boolean) => void, onCameraReady: () => void): Promise<void> {
+export function startSdk(onCameraEnded: (reason: CameraEnd) => void, onCameraReady: () => void): Promise<void> {
   const id = ++requestId
   if (stopping) {
     const restart = () => id === requestId ? startSdk(onCameraEnded, onCameraReady) : undefined

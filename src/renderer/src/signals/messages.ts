@@ -1,3 +1,5 @@
+import type { Signals } from './types'
+
 const cameraMessages: Partial<Record<number, string>> = {
   1: "Can't see you.",
   2: 'Only one face, please.',
@@ -19,6 +21,13 @@ export function validationMessage(code: number): string {
   return cameraMessages[code] ?? 'Adjust your camera and try again.'
 }
 
-export function facePresent(ready: boolean, validationCode: number): boolean {
-  return ready && validationCode !== 1 // kNoFaceFound
+type FaceStatus = Pick<Signals, 'ready' | 'validationCode' | 'lastFaceAt'>
+
+export function faceLost({ ready, validationCode, lastFaceAt }: FaceStatus, now = performance.now()): boolean {
+  // kNoFaceFound can arrive before the first face packet. Warnings can outlive the last one.
+  return validationCode === 1 || (ready && lastFaceAt !== undefined && now - lastFaceAt >= 700)
+}
+
+export function facePresent(signals: FaceStatus): boolean {
+  return signals.ready && !faceLost(signals)
 }

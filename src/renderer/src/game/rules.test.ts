@@ -27,7 +27,7 @@ test('a distraction leaves suspicion and catches to the face and movement rules'
         state.sus = 90
       }
       const input = { ...idle, ...stand, face: stand.face!, moving }
-      expect(activeDistraction({ kind, from: 'The Fox', expiresAt: 4000 }, 1, true)?.kind).toBe(kind)
+      expect(activeDistraction({ kind, from: 'The Fox', expiresAt: 4000 }, 1)?.kind).toBe(kind)
       expect(step(distracted, match, input, 0.05)).toEqual(step(clean, match, input, 0.05))
       expect([distracted.sus, distracted.over, distracted.catches]).toEqual([90, moving ? 'caught' : null, Number(moving)])
     }
@@ -306,9 +306,15 @@ test('solo charges for a lost face after grace until Away pauses the scene', () 
   expect(s.sus).toBeCloseTo(3)
 })
 
+test('stale metrics skip pose and expression checks while Away is opening', () => {
+  const faceOk = facePresent({ ready: true, validationCode: 16, lastFaceAt: performance.now() - 700 })
+  const events = step(watching(), level, { ...idle, faceOk, headMoved: true, face: null }, 0.1)
+  expect(events).toEqual(['lostFace'])
+})
+
 test('a camera warning still allows face checks', () => {
   const s = watching()
-  expect(step(s, level, { ...idle, faceOk: facePresent(true, 5), blink: true }, 0.01)).toContain('blink')
+  expect(step(s, level, { ...idle, faceOk: facePresent({ ready: true, validationCode: 5, lastFaceAt: performance.now() }), blink: true }, 0.01)).toContain('blink')
   expect(s.sus).toBe(TUNE.blink)
 })
 

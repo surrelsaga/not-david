@@ -7,6 +7,7 @@ export interface HeadPose { x: number; y: number; size: number } // size = face 
 
 export interface Signals {
   ready: boolean // receiving face data (sim: always true)
+  lastFaceAt?: number // performance.now() of the latest SDK face packet, omitted by the sim
   validationCode: number // 0 = face OK; SDK ValidationCode otherwise
   validationHint?: string // Legacy session.reset still clears this field.
   blinkCount: number // increments once per blink onset

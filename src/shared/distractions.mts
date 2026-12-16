@@ -18,7 +18,7 @@ export const DISTRACTION_MS = 4000
 export type IncomingDistraction = { kind: Distraction; from: string; expiresAt: number }
 
 export function activeDistraction(
-  incoming: IncomingDistraction | undefined, now: number, showFlies: boolean
+  incoming: IncomingDistraction | undefined, now: number
 ): IncomingDistraction | undefined {
-  if (incoming && now < incoming.expiresAt && (showFlies || incoming.kind !== 'fly')) return incoming
+  if (incoming && now < incoming.expiresAt) return incoming
 }

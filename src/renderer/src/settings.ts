@@ -5,7 +5,6 @@ import { getVolume, isMuted, playSound, setVolume, toggleMute } from './audio'
 import { Heist, W, H, SCALE } from './scenes'
 import { menuRows, onMenuKey } from './menu'
 import { uiText } from './title'
-import { fliesEnabled, toggleFlies } from './distraction-view'
 import { setTutorialDone } from './tutorial-progress'
 import { startSignals } from './signals'
 import { faceChoiceLabel, shareFaceKey } from './multiplayer'
@@ -54,13 +53,12 @@ export class Settings extends Phaser.Scene {
     const menu = menuRows(this, 111, 99, 258, 24, [
       { label: 'Volume', action: () => changeVolume(10) },
       { label: 'Sound', action: () => { toggleMute(this); refresh() } },
-      { label: 'Fly distraction', action: () => { toggleFlies(); refresh() } },
       ...(inMatch ? [
         { label: faceChoiceLabel(this), action: () => {
           const shared = !this.registry.get(shareFaceKey)
           this.registry.set(shareFaceKey, shared)
           if (!shared) heist!.match!.hideFace()
-          menu.setLabel(3, faceChoiceLabel(this))
+          menu.setLabel(2, faceChoiceLabel(this))
         } },
         { label: 'Leave room', action: () => heist!.exitMatch(true) }
       ] : [
@@ -70,7 +68,7 @@ export class Settings extends Phaser.Scene {
             if (key.startsWith('coach-seen-')) this.registry.remove(key)
           }
           replay = true
-          menu.setLabel(3, 'Replay tutorial  On')
+          menu.setLabel(2, 'Replay tutorial  On')
         } },
         ...(from === 'Heist' ? [{ label: 'Quit to title', action: quitToTitle }] : [])
       ]),
@@ -89,7 +87,6 @@ export class Settings extends Phaser.Scene {
       fill.setSize(Math.round((sliderWidth - 2) * volume / 100), 4)
       knob.x = sliderX + 1 + fill.width
       percent.setText(String(volume))
-      menu.setLabel(2, fliesEnabled() ? 'Fly distraction  On' : 'Fly distraction  Off')
       menu.setLabel(1, isMuted(this) ? 'Sound  Off' : 'Sound  On')
     }
     const changeVolume = (delta: number) => {

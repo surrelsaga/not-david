@@ -20,11 +20,12 @@ describe('distraction shop', () => {
     }
   })
 
-  it('only displays effects before expiry and respects the fly setting', () => {
-    const spider = { kind: 'spider', from: 'The Fox', expiresAt: 4000 } as const
-    expect(activeDistraction(spider, 3999, true)).toBe(spider)
-    expect(activeDistraction(spider, 4000, true)).toBeUndefined()
-    expect(activeDistraction(undefined, 1, true)).toBeUndefined()
-    expect(activeDistraction({ ...spider, kind: 'fly' }, 1, false)).toBeUndefined()
+  it('displays every effect until expiry', () => {
+    for (const kind of ['pigeon', 'spider', 'fly', 'slime'] as const) {
+      const effect = { kind, from: 'The Fox', expiresAt: 4000 }
+      expect(activeDistraction(effect, 3999)).toBe(effect)
+      expect(activeDistraction(effect, 4000)).toBeUndefined()
+    }
+    expect(activeDistraction(undefined, 1)).toBeUndefined()
   })
 })

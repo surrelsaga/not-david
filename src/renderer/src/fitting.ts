@@ -6,7 +6,7 @@ import { FONT } from './art/font'
 import { drawMuseumPanel } from './art/panel'
 import { hex, PAL } from './art/palette'
 import { camera, restartCamera, signals, type HeadPose } from './signals'
-import { validationMessage } from './signals/messages'
+import { faceLost, validationMessage } from './signals/messages'
 
 const FIT_MS = 8000
 const BAR_WIDTH = 224
@@ -82,7 +82,7 @@ export class Fitting extends Phaser.Scene {
       this.showStatus(camera.message || 'Starting camera…')
       return
     }
-    if (signals.validationCode !== 0 || !head) {
+    if (signals.validationCode !== 0 || faceLost(signals) || !head) {
       this.showStatus(validationMessage(signals.validationCode || 1))
       return
     }

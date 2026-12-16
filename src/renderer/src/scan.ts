@@ -8,7 +8,7 @@ import { localHeadTexture, sourceSize, updateFace } from './face/texture'
 import { GUIDE_H, GUIDE_W, PREVIEW_H, PREVIEW_W, ScanFx } from './scan-fx'
 import { H, SCALE, W } from './scenes'
 import { camera, restartCamera, signals } from './signals'
-import { validationMessage } from './signals/messages'
+import { faceLost, validationMessage } from './signals/messages'
 import { randomThiefName } from './thief-name'
 
 const scanSfxUrl = new URL('./assets/sfx/scan.ogg', import.meta.url).href
@@ -173,8 +173,9 @@ export class Scan extends Phaser.Scene {
     const h = size ? size.h * scale : 0
 
     const head = signals.head
-    const problem = validationMessage(signals.validationCode)
-    const ready = signals.ready && scale > 0
+    const lost = faceLost(signals)
+    const problem = validationMessage(signals.validationCode || (lost ? 1 : 0))
+    const ready = signals.ready && !lost && scale > 0
     const fit =
       ready &&
       signals.validationCode === 0 &&

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { facePresent, validationMessage } from './messages'
+import { faceLost, facePresent, validationMessage } from './messages'
 
 describe('validationMessage', () => {
   it.each([
@@ -30,9 +30,17 @@ describe('validationMessage', () => {
   })
 })
 
-it('keeps a ready face present through lighting and frame rate warnings', () => {
-  expect(facePresent(true, 5)).toBe(true)
-  expect(facePresent(true, 11)).toBe(true)
-  expect(facePresent(true, 1)).toBe(false)
-  expect(facePresent(false, 0)).toBe(false)
+it.each([0, 3, 5, 11, 16])('expires a face after 700 ms even with validation %i', (validationCode) => {
+  const signals = { ready: true, validationCode, lastFaceAt: 100 }
+  expect(faceLost(signals, 799)).toBe(false)
+  expect(faceLost(signals, 800)).toBe(true)
+  expect(facePresent({ ...signals, lastFaceAt: performance.now() })).toBe(true)
+})
+
+it('distinguishes startup from explicit no-face and keeps the sim untimed', () => {
+  expect(faceLost({ ready: false, validationCode: 0 })).toBe(false)
+  expect(faceLost({ ready: false, validationCode: 1 })).toBe(true)
+  expect(facePresent({ ready: true, validationCode: 1 })).toBe(false)
+  expect(facePresent({ ready: true, validationCode: 0 })).toBe(true)
+  expect(facePresent({ ready: false, validationCode: 0 })).toBe(false)
 })

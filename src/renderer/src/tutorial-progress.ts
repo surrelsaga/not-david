@@ -14,7 +14,7 @@ export function setTutorialDone(scene: Phaser.Scene, done: boolean, multiplayer 
   const key = multiplayer ? multiplayerKey : mainKey
   if (done) {
     scene.registry.set(key, true)
-    localStorage.setItem(key, '1')
+    if (!(import.meta.env.DEV && /sim|autoplay/.test(location.hash))) localStorage.setItem(key, '1')
   } else {
     scene.registry.remove(key)
     localStorage.removeItem(key)

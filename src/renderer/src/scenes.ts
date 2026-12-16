@@ -22,7 +22,7 @@ import { coach, spotlightAlpha, type CoachSide, type CoachTarget } from './coach
 import { endFaceSession } from './face/session'
 import { openMultiplayer, setTutorialDone, tutorialDone } from './tutorial-progress'
 import { distractionShop, LEADER_STAR, LEADER_STYLE, SHOP_BOARD, SHOP_ROWS, type ShopTarget } from './distraction-shop'
-import { distractionView, fliesEnabled } from './distraction-view'
+import { distractionView } from './distraction-view'
 import { activeDistraction, DISTRACTION_MS, priceFor, type Distraction, type IncomingDistraction } from '../../shared/distractions.mjs'
 
 export const W = 480, H = 270
@@ -116,7 +116,7 @@ export class Heist extends Phaser.Scene {
   get shopCoins(): number { return this.match?.coins ?? this.s.coins }
   get distractionNow(): number { return this.match?.now ?? performance.now() }
   get distraction(): IncomingDistraction | undefined {
-    return activeDistraction(this.match?.incoming ?? this.lessonIncoming, this.distractionNow, fliesEnabled())
+    return activeDistraction(this.match?.incoming ?? this.lessonIncoming, this.distractionNow)
   }
 
   private lesson: 'coins' | 'shop' | 'sending' | 'pose' | 'receive' | 'done' = 'coins'
@@ -518,7 +518,7 @@ export class Heist extends Phaser.Scene {
       canEscape: !this.isMpTutorial && (!match || time >= MIN_MATCH_SECONDS),
       away: this.away && !this.isMpTutorial,
       cameraStarting: !this.isMpTutorial && !signals.ready && !camera.message,
-      faceOk: facePresent(signals.ready, signals.validationCode)
+      faceOk: facePresent(signals)
     }, rulesDelta, this.isTutorial ? tutorialRandom : undefined, this.isTutorial ? previousX : undefined)
     const gotCaught = this.s.catches !== priorCatches
     this.last = { blinks: signals.blinkCount, head, talking }
