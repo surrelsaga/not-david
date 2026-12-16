@@ -12,7 +12,7 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "probe": "PROBE=1 electron-vite dev",
-    "map": "node tools/build-map.mjs && node tools/build-map.mjs maps/tutorial.txt src/renderer/src/maps/tutorial.json && node tools/build-map.mjs maps/tutorial-mp.txt src/renderer/src/maps/tutorial-mp.json",
+    "map": "node tools/build-map.mjs && node tools/build-map.mjs maps/tutorial.txt src/renderer/src/maps/tutorial.json && node tools/build-map.mjs maps/tutorial-mp.txt src/renderer/src/maps/tutorial-mp.json && node tools/build-map.mjs maps/egyptian-wing.txt src/renderer/src/maps/egyptian-wing.json",
     "server": "node server/index.mjs"
   },
   "dependencies": {

@@ -6,7 +6,9 @@ import { MAX_MESSAGE_BYTES, MAX_PLAYERS, MIN_MATCH_SECONDS, ROOM_LETTERS, parseC
 import { canAfford, coinInReach, DISTRACTION_MS, priceFor } from '../src/shared/distractions.mts'
 import { checkpointInReach, exitInReach, levelFromTiled, paintingInReach } from '../src/shared/heist-rules.mts'
 import hall from '../src/renderer/src/maps/grand-hall.json' with { type: 'json' }
+import egypt from '../src/renderer/src/maps/egyptian-wing.json' with { type: 'json' }
 
+const maps = { hall, egypt }
 const ROOM_IDLE_MS = 10 * 60_000
 const SOCKET_IDLE_MS = 60_000
 const START_DELAY_MS = 4_000
@@ -209,7 +211,7 @@ export function createRoomServer({
             return error('Wait for at least two ready players.')
           }
           const start = { type: 'start', seed: randomInt(1000, 100_000), startAt: serverTime() + startDelayMs }
-          const level = levelFromTiled(hall, start.seed, 0)
+          const level = levelFromTiled(maps[start.map ?? 'hall'], start.seed, 0)
           room.match = {
             startAt: start.startAt, alarmCount: 0, standings: room.members.map(({ id }) => ({ id })),
             painting: level.painting, fakes: level.fakes, checkpoints: level.checkpoints,

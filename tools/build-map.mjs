@@ -6,7 +6,7 @@
 //   W  window         L  sconce            B  banner   *  chandelier (all decor)
 //   S  spawn          E  exit           P  real-painting candidate (fixed in lessons)  C  checkpoint
 //   A  match entrance and exit           o  match coin
-//   @  Grand Hall solo spawn and match entrance
+//   @  solo spawn and match entrance
 //   F  fake-only painting (always placed, never in the real candidate pool)
 //   <  guard looking left               >  guard looking right
 //   b  left-facing blink guard   t  left-facing talk guard   g  left-facing movement-only guard
@@ -15,8 +15,8 @@
 //   ?  optional stand exhibit
 //   h  heart          f  speed           i  invisibility
 //
-// Hall pick-up slots use one kind each, with at most one pick-up in a guard zone.
-// Keep slots at least 12 tiles from spawn and exit and off the first ground-floor stretch.
+// Seeded pick-up slots use one kind each, with at most one pick-up in a guard zone.
+// Keep slots at least 12 tiles from spawn and exit and off the first entrance stretch.
 // Put hearts by later lanterns or paintings, speed before an open walk, and invisibility
 // at the approach to a long lit stretch with few places to hide. Tutorial pick-ups are fixed.
 // Match coins share guard zones. Spread them across separate walks and platforms.
@@ -27,6 +27,7 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 
 const [src = 'maps/grand-hall.txt', out = 'src/renderer/src/maps/grand-hall.json'] = process.argv.slice(2)
+const egypt = src.endsWith('egyptian-wing.txt')
 const T = 16
 const rows = readFileSync(src, 'utf8').trimEnd().split('\n')
 const H = rows.length, W = rows[0].length
@@ -63,7 +64,7 @@ function zone(c, r, dir) {
 
 rows.forEach((row, r) => [...row].forEach((ch, c) => {
   if (ch === '@') {
-    add('spawn', c, r, { layout: 'grand-hall' })
+    add('spawn', c, r, { layout: egypt ? 'egyptian-wing' : 'grand-hall' })
     add('entrance', c, r)
   }
   else if (ch === 'S') add('spawn', c, r)
@@ -101,6 +102,7 @@ if (neutral > 1) throw new Error(`max one neutral exhibit per map, found ${neutr
 const json = JSON.stringify({
   type: 'map', version: '1.10', tiledversion: '1.11.0', orientation: 'orthogonal', renderorder: 'right-down',
   width: W, height: H, tilewidth: T, tileheight: T, infinite: false, nextlayerid: 5, nextobjectid: id,
+  ...(egypt ? { properties: props({ theme: 'egypt' }) } : {}),
   tilesets: [{ firstgid: 1, name: 'blockout', image: 'blockout.png', imagewidth: columns * T, imageheight: 16, tilewidth: T, tileheight: T, tilecount: columns, columns, margin: 0, spacing: 0 }],
   layers: [
     layer('ground', { '#': 1, '=': 4 }), layer('ladders', { H: 2 }),

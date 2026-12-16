@@ -12,7 +12,7 @@ else {
   const { Multiplayer } = await import('./multiplayer')
   const { loadAudio } = await import('./audio')
   await (await import('./art/font')).loadFont()
-  const directHeist = /(?:^#|[,&])(?:spawn=|tutorial(?:$|[,&]))/.test(location.hash) || import.meta.env.DEV && location.hash.includes('autoplay')
+  const directHeist = /(?:^#|[,&])(?:spawn=|tutorial(?:$|[,&]))/.test(location.hash) || import.meta.env.DEV && (location.hash.includes('autoplay') || /(?:^#|[,&])map=egypt(?:$|[,&])/.test(location.hash))
   new Phaser.Game({
     type: Phaser.AUTO,
     parent: document.body,

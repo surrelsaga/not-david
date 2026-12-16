@@ -1,4 +1,5 @@
 import Phaser from 'phaser'
+import egypt from './maps/egyptian-wing.json'
 import hall from './maps/grand-hall.json'
 import tutorial from './maps/tutorial.json'
 import tutorialMp from './maps/tutorial-mp.json'
@@ -34,7 +35,7 @@ const gold = Phaser.Display.Color.IntegerToColor(C.gold2)
 const moon = Phaser.Display.Color.IntegerToColor(C.moon0)
 const matchGreen = Phaser.Display.Color.HSVToRGB((gold.h + moon.h) / 2, moon.s, gold.v).color
 const MONITOR_W = 32, MONITOR_H = 40
-const maps = { hall, tutorial, tutorialMp }
+const maps = { hall, egypt, tutorial, tutorialMp }
 type MapKey = keyof typeof maps
 const lessonIcons: Record<GuardCheck, Icon> = { blink: 'eye', head: 'head', talk: 'speech', face: 'face' }
 // The rehearsal rooms use a fixed cadence after each entrance lantern.
@@ -207,9 +208,10 @@ export class Heist extends Phaser.Scene {
     const autoplay = import.meta.env.DEV && location.hash.includes('autoplay')
     const directTutorial = /(?:^|[,&#])tutorial(?:$|[,&])/.test(location.hash)
     this.mapKey = data?.map ?? (directTutorial ? 'tutorial' : autoplay || this.devSpawn || tutorialDone(this) ? 'hall' : 'tutorial')
-    const fixed = /(?:^|[,&#])seed=(\d{4,5})(?=$|[,&])/.exec(location.hash)
+    if (import.meta.env.DEV && !this.match && /(?:^|[,&#])map=egypt(?=$|[,&])/.test(location.hash)) this.mapKey = 'egypt'
+    const fixed = (this.mapKey === 'egypt' ? /(?:^|[,&#])seed=(\d{1,5})(?=$|[,&])/ : /(?:^|[,&#])seed=(\d{4,5})(?=$|[,&])/).exec(location.hash)
     let seed: number | undefined
-    if (this.mapKey === 'hall') {
+    if (this.mapKey === 'hall' || this.mapKey === 'egypt') {
       seed = data?.seed ?? (fixed ? Number(fixed[1]) : 1000 + crypto.getRandomValues(new Uint32Array(1))[0] % 99000)
       if (data?.seed === undefined && !fixed && seed === this.registry.get('hall-seed')) seed = seed === 99999 ? 1000 : seed + 1
       this.registry.set('hall-seed', seed)

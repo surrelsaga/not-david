@@ -1,4 +1,7 @@
 import { PAL, type PalName } from './palette'
+import { EGYPT_SPRITES } from './egypt-sprites'
+
+export { CARRIED_MASK, EGYPT_PLINTH, EGYPT_PORTRAIT_FRAME, EGYPT_SPRITES, EMPTY_MASK, GOLDEN_MASK } from './egypt-sprites'
 
 export type SpriteGrid = readonly string[]
 export type Legend = Readonly<Record<string, PalName>>
@@ -1139,5 +1142,6 @@ export const SPRITES = {
   checkpoint: CHECKPOINT,
   ropePost: ROPE_POST,
   ropeSegment: ROPE_SEGMENT,
-  displayCase: DISPLAY_CASE
+  displayCase: DISPLAY_CASE,
+  ...EGYPT_SPRITES
 } as const
