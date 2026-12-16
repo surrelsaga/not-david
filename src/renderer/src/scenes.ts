@@ -518,6 +518,7 @@ export class Heist extends Phaser.Scene {
       canEscape: !this.isMpTutorial && (!match || time >= MIN_MATCH_SECONDS),
       away: this.away && !this.isMpTutorial,
       cameraStarting: !this.isMpTutorial && !signals.ready && !camera.message,
+      reconnecting: !!camera.message,
       faceOk: facePresent(signals)
     }, rulesDelta, this.isTutorial ? tutorialRandom : undefined, this.isTutorial ? previousX : undefined)
     const gotCaught = this.s.catches !== priorCatches

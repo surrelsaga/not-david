@@ -1,7 +1,7 @@
 // The signal source the game uses: the camera (SmartSpectra SDK) by default.
 // The keyboard sim is used with #sim or #autoplay (dev), or when no API key is set.
 import { sim } from './sim'
-import { cameraFailure, sdkSignals, startSdk, stopSdk, type CameraEnd } from './sdk'
+import { cameraEnd, sdkSignals, startSdk, stopSdk, type CameraEnd } from './sdk'
 import { faceLost } from './messages'
 import type { Signals } from './types'
 
@@ -9,10 +9,8 @@ const wantSim = /sim|autoplay/.test(location.hash) || !import.meta.env.RENDERER_
 export const usingCamera = !wantSim
 export const signals: Signals = usingCamera ? sdkSignals : sim
 
-const retryDelays = [1000, 2000, 4000, 5000]
 const slowCamera = 'Camera too slow to read your face.\nAdd some light, then press SPACE.'
-const retryingNetwork = "Can't reach the face service.\nRetrying…"
-const networkError = "Can't reach the face service.\nCheck your connection, then press SPACE."
+const retryMessage = { service: 'Reconnecting to the face service…', camera: 'Camera stopped. Restarting…' }
 export const camera = { message: '', interruptions: 0 }
 // Explicit sim sessions can rehearse a camera loss with V.
 const testCamera = import.meta.env.DEV && /(?:^#|[,&])sim(?:$|[,&])/.test(location.hash)
@@ -21,7 +19,6 @@ export const cameraAway = () => (usingCamera || testCamera)
 let active = false
 let generation = 0
 let retryTimer: number | undefined
-let failures = 0
 
 function startAttempt(id: number): void {
   if (id !== generation) return
@@ -31,34 +28,26 @@ function startAttempt(id: number): void {
     failed = true
     camera.interruptions++
     const stopped = stopSdk().catch((error: unknown) => console.warn('[sdk] stop failed:', error))
-    failures++
-    if (reason === 'slow' || reason === 'network' || (reason === 'retryNetwork' && failures >= 3)) {
-      camera.message = reason === 'slow' ? slowCamera : networkError
-      return
-    }
-    const delay = retryDelays[Math.min(failures - 1, retryDelays.length - 1)]
-    camera.message = reason === 'retryNetwork' ? retryingNetwork
-      : failures < 3 ? 'Camera stopped. Restarting…' : 'Camera unavailable.\nClose other apps using the camera.'
+    if (reason === 'slow') { camera.message = slowCamera; return } // the SDK requires a person to act on this one
+    camera.message = retryMessage[reason]
     retryTimer = window.setTimeout(async () => {
       await stopped
       if (id === generation) startAttempt(++generation)
-    }, delay)
+    }, 500)
   }
   void startSdk(ended, () => {
     if (id !== generation || failed) return
-    failures = 0
     camera.message = ''
   }).catch((error: unknown) => {
     if (id !== generation || failed) return
     console.warn('[sdk] start failed:', error instanceof Error ? error.name : 'unknown error')
-    ended(cameraFailure(error && typeof error === 'object' ? error : {}))
+    ended(cameraEnd((error as { code?: unknown } | undefined)?.code))
   })
 }
 
 export function restartCamera(): void {
-  if (!active || (camera.message !== slowCamera && camera.message !== networkError)) return
+  if (!active || camera.message !== slowCamera) return
   camera.message = ''
-  failures = 0
   startAttempt(++generation)
 }
 
@@ -73,7 +62,6 @@ export function stopSignals(): Promise<void> {
   active = false
   generation++
   window.clearTimeout(retryTimer)
-  failures = 0
   camera.message = ''
   return usingCamera ? stopSdk() : Promise.resolve()
 }

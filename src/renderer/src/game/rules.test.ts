@@ -292,6 +292,21 @@ test('camera warm-up skips face checks in solo but still raises suspicion in a m
   expect(state.sus).toBeCloseTo(3)
 })
 
+test('a reconnect adds no suspicion in a match, a lost face does', () => {
+  const match = levelFromTiled(map, 1234, 0)
+  const run = (reconnecting: boolean) => {
+    const state = newState(match)
+    syncMatchGuards(state, match, 6, [])
+    const stand = match.exhibits.find((exhibit) =>
+      exhibit.kind === 'statue' && guardOver(state, match, exhibit)?.g.phase === 'watch')!
+    guardOver(state, match, stand)!.g.watchT = 1
+    step(state, match, { ...idle, ...stand, faceOk: false, reconnecting }, 0.2)
+    return state.sus
+  }
+  expect(run(true)).toBe(0)
+  expect(run(false)).toBeCloseTo(3)
+})
+
 test('solo charges for a lost face after grace until Away pauses the scene', () => {
   const s = watching()
   s.guards[g1].watchT = 0

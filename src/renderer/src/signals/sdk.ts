@@ -12,13 +12,13 @@ let stopping: Promise<void> | undefined
 let requestId = 0
 let terminalTimer: ReturnType<typeof setTimeout> | undefined
 
-export type CameraEnd = 'retry' | 'slow' | 'network' | 'retryNetwork'
+// 'service': Presage or the network ended the session. 'camera': the camera itself stopped. 'slow': too few frames (SPACE).
+export type CameraEnd = 'service' | 'camera' | 'slow'
 
-// The renderer bridge also carries code and retryable on rejected start acknowledgements.
-export function cameraFailure({ code, retryable }: { code?: unknown; retryable?: unknown }): CameraEnd {
+// The renderer bridge also puts the SDK error code on rejected start acknowledgements.
+export function cameraEnd(code: unknown): CameraEnd {
   if (code === SmartSpectraErrorCode.kSustainedLowFrameRate) return 'slow'
-  if (code === SmartSpectraErrorCode.kNetworkError) return retryable === true ? 'retryNetwork' : 'network'
-  return 'retry'
+  return code === SmartSpectraErrorCode.kInputUnavailable ? 'camera' : 'service'
 }
 
 export const sdkSignals: Signals = {
@@ -72,10 +72,10 @@ async function connect(onCameraEnded: (reason: CameraEnd) => void, onCameraReady
     running = true
     onCameraReady()
   }
-  const endIfCurrent = (reason: string) => {
+  const endIfCurrent = (reason: CameraEnd, why: string) => {
     if (!isCurrent()) return
-    console.warn('[sdk] camera ended:', reason)
-    onCameraEnded('retry')
+    console.warn('[sdk] ended:', why)
+    onCameraEnded(reason)
   }
 
   instance.on('processingStatus', (status) => {
@@ -83,8 +83,8 @@ async function connect(onCameraEnded: (reason: CameraEnd) => void, onCameraReady
     // A recovered service may report no face for a long time before the first face packet.
     if (status === ProcessingStatus.kRunning) return markRunning()
     if (status !== ProcessingStatus.kStopping && status !== ProcessingStatus.kError) return
-    // Keep the SDK listeners alive for the terminal error before tearing down and retrying.
-    terminalTimer = setTimeout(() => endIfCurrent(`status ${status}`), 2000)
+    // Fallback for an end that sent no error event; an error event ends it at once.
+    terminalTimer = setTimeout(() => endIfCurrent('service', `status ${status}`), 2000)
   })
 
   instance.on('streamAvailable', (stream) => {
@@ -99,7 +99,7 @@ async function connect(onCameraEnded: (reason: CameraEnd) => void, onCameraReady
     sdkSignals.source = video
     void video.play().catch(() => undefined)
     const track = stream.getVideoTracks()[0]
-    track?.addEventListener('ended', () => endIfCurrent('track ended'), { once: true })
+    track?.addEventListener('ended', () => endIfCurrent('camera', 'track ended'), { once: true })
     const settings = track?.getSettings()
     frame = { w: settings?.width || DEFAULT_FRAME.w, h: settings?.height || DEFAULT_FRAME.h }
   })
@@ -118,15 +118,12 @@ async function connect(onCameraEnded: (reason: CameraEnd) => void, onCameraReady
       markRunning()
     }
   })
-  instance.on('error', (code, _message, retryable) => {
-    if (!isCurrent()) return
-    const reason = cameraFailure({ code, retryable })
-    if (reason !== 'retry') return onCameraEnded(reason)
-    if (code === SmartSpectraErrorCode.kInputUnavailable || code === SmartSpectraErrorCode.kProcessingFailed) {
-      endIfCurrent(`SDK error ${code}`)
-    } else {
-      console.warn('[sdk] error:', code)
-    }
+  instance.on('error', (code) => {
+    // Only these end the session; other codes are warnings the SDK recovers from.
+    if (code === SmartSpectraErrorCode.kNetworkError || code === SmartSpectraErrorCode.kSustainedLowFrameRate
+      || code === SmartSpectraErrorCode.kInputUnavailable || code === SmartSpectraErrorCode.kProcessingFailed) {
+      endIfCurrent(cameraEnd(code), `SDK error ${code}`)
+    } else if (isCurrent()) console.warn('[sdk] error:', code)
   })
 
   await instance.start()

@@ -61,6 +61,7 @@ export interface Input extends Pt { // player feet position
   canEscape?: boolean
   away?: boolean
   cameraStarting?: boolean
+  reconnecting?: boolean // the face service or camera is restarting; not the player's fault, so no lost-face suspicion
   faceOk: boolean // a face is detected, even if the camera reports a warning
 }
 
@@ -202,7 +203,7 @@ export function step(s: State, level: Level, inp: Input, dt: number, rnd = Math.
     const afterGrace = level.entrances ? Math.min(dt, Math.max(0, g.watchT - TUNE.grace)) : dt
     if (!inp.faceOk) {
       const lostTime = Math.min(dt, Math.max(0, g.watchT - TUNE.grace))
-      if (lostTime > 0 && (level.entrances || !inp.cameraStarting)) bump(TUNE.lostFacePerSec * lostTime, 'Your face left the camera.\nStay in frame.', 'lostFace')
+      if (lostTime > 0 && !inp.reconnecting && (level.entrances || !inp.cameraStarting)) bump(TUNE.lostFacePerSec * lostTime, 'Your face left the camera.\nStay in frame.', 'lostFace')
     } else {
       const mummy = ex.kind === 'mummy', armour = ex.kind === 'armour'
       const checksBlink = !mummy && !armour && checks.includes('blink')
