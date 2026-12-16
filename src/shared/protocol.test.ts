@@ -1,10 +1,36 @@
 import { describe, expect, it } from 'vitest'
-import { isLeader, isRoomLog, isThiefName, parseClientMessage } from './protocol.mjs'
+import { hasValidMap, isLeader, isRoomLog, isThiefName, parseClientMessage } from './protocol.mjs'
 import { FACE_TILE_BYTES, FACE_W, FACE_H, drawFaceTile, encodeFaceTile, readFaceTile } from './face-tile.mts'
 
 const state = { x: 455.25, y: 608, facing: -1, anim: 'climb', frozen: false, suspicion: 99, loot: true, caught: false, coins: 15 }
 
 describe('client messages', () => {
+  it('accepts only playable map selections and discards any map on start', () => {
+    expect(parseClientMessage('{"type":"start"}')).toEqual({ type: 'start' })
+    expect(parseClientMessage('{"type":"map"}')).toBeUndefined()
+    for (const map of ['hall', 'egypt']) {
+      expect(parseClientMessage(JSON.stringify({ type: 'map', map }))).toEqual({ type: 'map', map })
+    }
+    for (const map of ['tutorial', '__proto__', null, 1, ['hall']]) {
+      expect(parseClientMessage(JSON.stringify({ type: 'map', map }))).toBeUndefined()
+    }
+    for (const map of ['hall', 'egypt', 'tutorial', null]) {
+      expect(parseClientMessage(JSON.stringify({ type: 'start', map }))).toEqual({ type: 'start' })
+    }
+    for (const type of ['map', 'start']) {
+      expect(parseClientMessage(JSON.stringify({ type, map: 'hall', seed: 1 }))).toBeUndefined()
+    }
+  })
+
+  it('validates post-match lobby maps while accepting legacy lobbies', () => {
+    const lobby = { type: 'lobby' as const, code: 'ABCD', playerId: '1', players: [] }
+    expect(hasValidMap(lobby)).toBe(true)
+    for (const map of ['hall', 'egypt', 'tutorial', null, 1, ['hall']]) {
+      const frame = JSON.parse(JSON.stringify({ ...lobby, map }))
+      expect(hasValidMap(frame)).toBe(map === 'hall' || map === 'egypt')
+    }
+  })
+
   it('round trips only the native face tile and its palette', () => {
     const rgba = new Uint8ClampedArray(FACE_W * FACE_H * 4)
     for (let i = 1; i < 14; i++) rgba.set([i, i + 20, i + 40, 255], i * 4)

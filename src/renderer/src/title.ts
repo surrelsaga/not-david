@@ -84,9 +84,9 @@ export class Title extends Phaser.Scene {
         'Multiplayer shares your thief name'
       ]),
       ...column(250, 'Credits', [
-        'Face tracking: Presage SmartSpectra',
-        'Art: ansimuz, rubberduck',
-        'Font: m5x7 by Daniel Linssen',
+        'Presage SmartSpectra / m5x7 by Daniel Linssen',
+        'Art: ansimuz, rubberduck, gtkampos, surt',
+        'Art: Natural_Privateer, imacubsfan23',
         'Sound: Kenney, Fantozzi, SubspaceAudio'
       ]),
       box, agreeText

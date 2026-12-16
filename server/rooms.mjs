@@ -1,7 +1,7 @@
 import { randomInt, randomUUID } from 'node:crypto'
 import { createServer } from 'node:http'
 import { WebSocket, WebSocketServer } from 'ws'
-import { MAX_MESSAGE_BYTES, MAX_PLAYERS, MIN_MATCH_SECONDS, ROOM_LETTERS, parseClientMessage } from '../src/shared/protocol.mts'
+import { MAX_MESSAGE_BYTES, MAX_PLAYERS, MIN_MATCH_SECONDS, ROOM_LETTERS, lootName, parseClientMessage } from '../src/shared/protocol.mts'
 
 import { canAfford, coinInReach, DISTRACTION_MS, priceFor } from '../src/shared/distractions.mts'
 import { checkpointInReach, exitInReach, levelFromTiled, paintingInReach } from '../src/shared/heist-rules.mts'
@@ -69,7 +69,7 @@ export function createRoomServer({
   const broadcastLobby = (room) => {
     const players = room.members.map(({ id, name, ready }, i) => ({ id, name, ready, host: i === 0 }))
     for (const member of room.members) {
-      send(member.socket, { type: 'lobby', code: room.code, playerId: member.id, players })
+      send(member.socket, { type: 'lobby', map: room.map ?? 'hall', code: room.code, playerId: member.id, players })
     }
   }
   const broadcast = (room, message, except) => {
@@ -204,14 +204,20 @@ export function createRoomServer({
           player.ready = message.ready
           broadcastLobby(room)
           return
+        case 'map':
+          if (room?.members[0] !== player) return error('Only the host can change the map.')
+          if (room.match) return error('The game already started.')
+          room.map = message.map
+          broadcastLobby(room)
+          return
         case 'start': {
           if (room?.members[0] !== player) return error('Only the host can start.')
           if (room.match) return error('The game already started.')
           if (room.members.length < 2 || !room.members.every((member) => member.ready)) {
             return error('Wait for at least two ready players.')
           }
-          const start = { type: 'start', seed: randomInt(1000, 100_000), startAt: serverTime() + startDelayMs }
-          const level = levelFromTiled(maps[start.map ?? 'hall'], start.seed, 0)
+          const start = { type: 'start', map: room.map ?? 'hall', seed: randomInt(1000, 100_000), startAt: serverTime() + startDelayMs }
+          const level = levelFromTiled(maps[start.map], start.seed, 0)
           room.match = {
             startAt: start.startAt, alarmCount: 0, standings: room.members.map(({ id }) => ({ id })),
             painting: level.painting, fakes: level.fakes, checkpoints: level.checkpoints,
@@ -336,7 +342,7 @@ export function createRoomServer({
           } else if (standing.escapedAt === undefined && message.type === 'escaped') {
             if (!player.hasLoot || !player.state || player.state.caught ||
                 !exitInReach(player.exit, player.state) || at - room.match.startAt < minimumEscapeMs) {
-              return reject('escape-rejected', 'Bring the painting to your exit after 20 seconds.')
+              return reject('escape-rejected', `Bring the real ${lootName(room.map)} to your exit after 20 seconds.`)
             }
             standing.escapedAt = at
             // Keep arrival order even when two messages land in the same millisecond.

@@ -11,7 +11,7 @@ import { startSignals } from './signals'
 import { randomThiefName } from './thief-name'
 import { uiText } from './title'
 import {
-  isLeader, isRoomCode, isRoomLog, isThiefName, MAX_NAME_LENGTH, MAX_PLAYERS, ROOM_LETTERS,
+  isLeader, hasValidMap, lootName, isRoomCode, isRoomLog, isThiefName, MAX_NAME_LENGTH, MAX_PLAYERS, ROOM_LETTERS,
   type ClientMessage, type Lobby, type ServerMessage, type Standing, type Start, type ThiefState
 } from '../../shared/protocol.mjs'
 
@@ -117,7 +117,7 @@ export class Match {
           text = `${actor} sent a ${message.kind} to ${target}`
         } else {
           const action = {
-            painting: 'grabbed the real painting', fake: 'found a fake', caught: actor === 'You' ? 'were caught' : 'was caught',
+            painting: `grabbed the real ${lootName(this.start.map)}`, fake: 'found a fake', caught: actor === 'You' ? 'were caught' : 'was caught',
             heart: 'used a heart', escaped: 'escaped!', left: 'left the heist'
           }[message.event]
           text = `${actor} ${action}`
@@ -159,7 +159,9 @@ export class Match {
           if (escapedAt !== undefined) this.onFace?.(id, null)
         }
         break
-      case 'lobby': this.lobby = message; break
+      case 'lobby':
+        if (hasValidMap(message)) this.lobby = message
+        break
     }
   }
 }
@@ -233,7 +235,7 @@ export class Multiplayer extends Phaser.Scene {
     this.match = undefined
     this.socket = undefined
     this.registry.set('thief', match.room.players.find(({ id }) => id === match.room.playerId)!.name)
-    this.scene.start('Heist', { map: 'hall', seed: match.start.seed, match })
+    this.scene.start('Heist', { map: match.start.map ?? 'hall', seed: match.start.seed, match })
   }
 
   private draw(resetSelection = false): void {
@@ -263,15 +265,15 @@ export class Multiplayer extends Phaser.Scene {
         { label: 'Leave', tag: 'Esc', action: () => this.back() }
       ], uiText(3))
     } else if (this.lobby) {
-      const { code, playerId, players } = this.lobby
+      const { code, playerId, players, map = 'hall' } = this.lobby
       const me = players.find((player) => player.id === playerId)!
       const canStart = players.length >= 2 && players.every((player) => player.ready)
       this.add.text(W / 2, 60, 'Share this code', uiText(3, PAL.marble3)).setOrigin(0.5)
       this.add.text(W / 2, 83, code, uiText(7, PAL.gold3)).setOrigin(0.5)
       for (let i = 0; i < MAX_PLAYERS; i++) {
         const player = players[i]
-        const y = 111 + i * 17
-        this.add.rectangle(96, y, 288, 15, PAL.night2).setOrigin(0, 0.5)
+        const y = 103 + i * 14
+        this.add.rectangle(96, y, 288, 14, PAL.night2).setOrigin(0, 0.5)
         const name = this.add.text(104, y, player?.name ?? 'Open spot',
           uiText(3, player ? PAL.marble4 : PAL.marble2)).setOrigin(0, 0.5)
         if (name.width > 156) name.setScale(156 / name.width)
@@ -281,11 +283,13 @@ export class Multiplayer extends Phaser.Scene {
       }
       const rows = [
         { label: me.ready ? 'Cancel ready' : 'Ready', action: () => this.send({ type: 'ready', ready: !me.ready }) },
+        { label: map === 'egypt' ? 'Egyptian Wing' : 'Grand Hall', tag: me.host ? 'Change map' : 'Map',
+          action: me.host ? () => this.send({ type: 'map', map: map === 'egypt' ? 'hall' : 'egypt' }) : undefined },
         ...(me.host ? [{ label: 'Start', action: canStart ? () => this.startMatch() : undefined }] : []),
         faceRow,
         { label: 'Leave', tag: 'Esc', action: () => this.back() }
       ]
-      this.menu = menuRows(this, 96, 179, 288, 18, rows, uiText(3))
+      this.menu = menuRows(this, 96, 162, 288, 16, rows, uiText(3))
       if (rows[selected]?.action) this.menu.select(selected, false)
     } else {
       this.nameInput = this.field('Thief name', 73, MAX_NAME_LENGTH, this.name, 'Random name')
@@ -384,6 +388,7 @@ export class Multiplayer extends Phaser.Scene {
     socket.onmessage = ({ data }) => {
       if (this.socket !== socket) return
       const message = JSON.parse(data) as ServerMessage
+      if ((message.type === 'lobby' || message.type === 'start') && !hasValidMap(message)) return
       if (message.type === 'pong') {
         const now = performance.now()
         const rtt = now - this.pingAt

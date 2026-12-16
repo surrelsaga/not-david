@@ -2,15 +2,16 @@
 // playtest. Start with HASH=autoplay npm run dev; results print as [bot] lines in the terminal.
 // ponytail: the route is hand-written for maps/grand-hall.txt; edit it when the map changes.
 import { exhibitAt, guardOver, type Level, type Pt, type State } from '../game/rules'
+import { egyptRoute } from './autoplay-egypt'
 import { sim } from '../signals/sim'
 
 export interface Controls { dir: number; up: boolean; down: boolean; jump: boolean; respawn: boolean }
 export interface View { feet: Pt; grounded: boolean; s: State; level: Level; caughtPanel: boolean; now: number }
 
-type Step =
+export type Step =
   | { go: number; jumps?: number[] } // walk to x; jump when passing each x (sign = direction)
   | { climb: -1 | 1; until: number } // up (-1) or down (1) until the feet reach y
-  | { wait: true; for?: Pt; also?: Pt } // wait for the guard over `for` (default: here) to turn away; `also` must be away too
+  | { wait: true; for?: Pt; also?: Pt; minAway?: number } // wait for the guard over `for` (default: here) to turn away; `also` must be away too
 
 const F1 = 608, F2 = 416, F3 = 208
 // Jump x with a sign: +x jumps while moving right past x, -x while moving left past x.
@@ -69,7 +70,11 @@ const LOWER_BACK: Step[] = [
 export class Bot {
   private readonly route: Step[]
 
-  constructor(level: Level, tutorial = false) {
+  constructor(level: Level, tutorial = false, egypt = false) {
+    if (egypt) {
+      this.route = egyptRoute(level)
+      return
+    }
     if (tutorial) {
       const first = level.guards[0]
       const alcove = { x: first.zone.x + first.zone.w + 8, y: first.y }
@@ -142,7 +147,7 @@ export class Bot {
       const g = guardOver(s, v.level, step.for ?? feet)?.g
       if (g && g.phase !== 'away') this.sawActive = true
       const alsoClear = !step.also || guardOver(s, v.level, step.also)?.g.phase !== 'watch' && guardOver(s, v.level, step.also)?.g.phase !== 'warn'
-      if ((!g || (this.sawActive && g.phase === 'away')) && alsoClear) this.next()
+      if ((!g || (this.sawActive && g.phase === 'away' && g.phaseLeft >= (step.minAway ?? 0))) && alsoClear) this.next()
       if (this.waitStart < 0) this.waitStart = v.now
       else if (v.now - this.waitStart > 30000) { this.log('waited 30 s, giving up on this wait', v); this.next() }
     }

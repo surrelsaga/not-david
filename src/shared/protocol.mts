@@ -12,18 +12,25 @@ export type ThiefState = {
   frozen: boolean; suspicion: number; loot: boolean; caught: boolean; coins: number
 }
 
+export type MatchMap = 'hall' | 'egypt'
+export const isMatchMap = (map: unknown): map is MatchMap => map === 'hall' || map === 'egypt'
+export const lootName = (map?: MatchMap): string => map === 'egypt' ? 'mask' : 'painting'
+
 export type ClientMessage =
   | { type: 'create'; name: string }
   | { type: 'join'; name: string; code: string }
   | { type: 'ready'; ready: boolean }
-  | { type: 'leave' | 'start' | 'ping' | 'caught' | 'escaped' | 'back' }
+  | { type: 'map'; map: MatchMap }
+  | { type: 'start' }
+  | { type: 'leave' | 'ping' | 'caught' | 'escaped' | 'back' }
   | { type: 'state'; state: ThiefState }
   | { type: 'face'; tile: string | null }
   | { type: 'distract'; targetId: string; kind: Distraction }
 
 export type Player = { id: string; name: string; host: boolean; ready: boolean }
-export type Lobby = { type: 'lobby'; code: string; playerId: string; players: Player[] }
-export type Start = { type: 'start'; seed: number; startAt: number }
+export type Lobby = { type: 'lobby'; map?: MatchMap; code: string; playerId: string; players: Player[] }
+export type Start = { type: 'start'; map?: MatchMap; seed: number; startAt: number }
+export const hasValidMap = (message: Lobby | Start): boolean => message.map === undefined || isMatchMap(message.map)
 export type Standing = { id: string; escapedAt?: number; left?: boolean }
 const ROOM_ACTIONS = ['painting', 'fake', 'caught', 'heart', 'escaped', 'left'] as const
 export type RoomLog = { type: 'log'; actor: string } & (
@@ -72,8 +79,14 @@ export function parseClientMessage(raw: string): ClientMessage | undefined {
     case 'ready':
       if (fields === 2 && 'ready' in value && typeof value.ready === 'boolean') return { type: 'ready', ready: value.ready }
       return
-    case 'leave':
+    case 'map':
+      if (fields === 2 && 'map' in value && isMatchMap(value.map)) return { type: 'map', map: value.map }
+      return
     case 'start':
+      // Older clients include a possibly stale map. Only the host's map command selects it.
+      if (fields === 1 || (fields === 2 && 'map' in value)) return { type: 'start' }
+      return
+    case 'leave':
     case 'ping':
     case 'caught':
     case 'escaped':

@@ -2,6 +2,7 @@ import { once } from 'node:events'
 import { setTimeout as delay } from 'node:timers/promises'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { WebSocket } from 'ws'
+import egypt from '../src/renderer/src/maps/egyptian-wing.json' with { type: 'json' }
 import hall from '../src/renderer/src/maps/grand-hall.json' with { type: 'json' }
 import { createRoomServer } from './rooms.mjs'
 import { levelFromTiled } from '../src/shared/heist-rules.mts'
@@ -128,6 +129,7 @@ describe('room server', () => {
     const [a, b] = await Promise.all([host.next(), guest.next()])
     expect(a).toEqual(b)
     expect(a).toMatchObject({ type: 'start', seed: expect.any(Number), startAt: expect.any(Number) })
+    expect(a.map).toBe('hall')
     expect(a.startAt).toBeGreaterThan(pong.now)
     expect((await join(lobby.code)).reply.message).toBe('The game already started.')
     expect(lines.filter((line) => / (joined|rejected|started) /.test(line))).toEqual([
@@ -327,6 +329,59 @@ describe('room server', () => {
       client.send({ type: 'ping' })
       expect((await client.next()).type).toBe('pong')
     }
+  })
+
+  it('starts on the new map when the host toggles and immediately starts', async () => {
+    await listen()
+    const { host, lobby } = await create()
+    const { guest } = await join(lobby.code)
+    await host.next()
+    for (const client of [host, guest]) {
+      client.send({ type: 'ready', ready: true })
+      await Promise.all([host.next(), guest.next()])
+    }
+    host.send({ type: 'map', map: 'egypt' })
+    host.send({ type: 'start' })
+    for (const client of [host, guest]) {
+      expect(await client.next()).toMatchObject({ type: 'lobby', map: 'egypt' })
+      expect(await client.next()).toMatchObject({ type: 'start', map: 'egypt' })
+    }
+  })
+
+  it('lets only the host choose the wing and checks its coins, mask and exit', async () => {
+    await listen({ startDelayMs: 0, minimumEscapeMs: 0 })
+    const { host, lobby } = await create()
+    const { guest, reply } = await join(lobby.code)
+    expect(reply.map).toBe('hall')
+    await host.next()
+    guest.send({ type: 'map', map: 'egypt' })
+    expect((await guest.next()).message).toBe('Only the host can change the map.')
+    host.send({ type: 'map', map: 'egypt' })
+    for (const client of [host, guest]) expect((await client.next()).map).toBe('egypt')
+    for (const client of [host, guest]) {
+      client.send({ type: 'ready', ready: true })
+      await Promise.all([host.next(), guest.next()])
+    }
+    host.send({ type: 'start', map: 'hall' }) // stale lobby snapshot from an older client
+    const start = await host.next()
+    expect(start.map).toBe('egypt')
+    expect(await guest.next()).toEqual(start)
+    host.send({ type: 'map', map: 'hall' })
+    expect((await host.next()).message).toBe('The game already started.')
+    const level = levelFromTiled(egypt, start.seed, 0)
+    report(host, level.pickups.find(({ kind }) => kind === 'coin'))
+    expect(await host.next()).toMatchObject({ type: 'coins', coins: 1 })
+    await guest.next()
+    report(host, level.fakes[0], { loot: true })
+    expect((await guest.next()).state.loot).toBe(false)
+    host.send({ type: 'escaped' })
+    expect((await host.next()).message).toContain('the real mask')
+    report(host, level.painting)
+    expect((await guest.next()).state.loot).toBe(true)
+    report(host, level.exit)
+    await guest.next()
+    host.send({ type: 'escaped' })
+    expect((await host.next()).type).toBe('ranking')
   })
 
   it('requires the real painting and the thief’s own entrance', async () => {

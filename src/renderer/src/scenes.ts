@@ -3,8 +3,8 @@ import egypt from './maps/egyptian-wing.json'
 import hall from './maps/grand-hall.json'
 import tutorial from './maps/tutorial.json'
 import tutorialMp from './maps/tutorial-mp.json'
-import { drawEnvironment, preloadEnvironment } from './art/env'
-import { animKey, artKey, portraitHeight, portraitPlaqueY, preloadActors } from './art/actors'
+import { drawEnvironment, preloadEnvironment, resolveTheme } from './art/env'
+import { animKey, artKey, portraitHeight, portraitPlaqueY, preloadActors, themeArt, type Theme } from './art/actors'
 import { FONT } from './art/font'
 import { blinkIconAt, type Icon } from './art/icons'
 import { hex, PAL as C } from './art/palette'
@@ -17,7 +17,7 @@ import { clearCaughtFaces, clearRemoteFaces, latestFaceTexture, localHeadTexture
 import type { Bot, Controls } from './dev/autoplay'
 import { menuRows, onMenuKey } from './menu'
 import { shareFaceKey, type Match } from './multiplayer'
-import { MIN_MATCH_SECONDS, type ThiefState } from '../../shared/protocol.mjs'
+import { lootName, MIN_MATCH_SECONDS, type MatchMap, type ThiefState } from '../../shared/protocol.mjs'
 import { playSound, toggleMute } from './audio'
 import { coach, spotlightAlpha, type CoachSide, type CoachTarget } from './coach'
 import { endFaceSession } from './face/session'
@@ -51,11 +51,11 @@ const eventIcons: Partial<Record<Event, Icon>> = {
 }
 const eventVolumes = { doubleTake: 0.24, loot: 0.31, checkpoint: 0.25 }
 const soundFiles = import.meta.glob('./assets/sfx/*.ogg', { eager: true, query: '?url', import: 'default' }) as Record<string, string>
-function addThief(scene: Phaser.Scene, x: number, y: number, scale = 1, head = 'face') {
+function addThief(scene: Phaser.Scene, x: number, y: number, scale = 1, head = 'face', theme: Theme = 'hall') {
   const body = scene.add.sprite(0, 0, artKey('thief', 'idle')).setOrigin(0.5, 1)
   const face = scene.add.image(0, -BODY_H, head).setDisplaySize(HEAD_W, HEAD_H).setOrigin(0.5, 1)
   const beanie = scene.add.image(0, -BODY_H - HEAD_H + 2, artKey('beanie')).setOrigin(0.5, 1)
-  const painting = scene.add.image(0, -10, artKey('carriedPainting')).setVisible(false)
+  const painting = scene.add.image(0, -10, themeArt(theme, 'carriedLoot')).setVisible(false)
   const container = scene.add.container(x, y, [body, painting, face, beanie]).setScale(scale)
   return { body, face, painting, beanie, container }
 }
@@ -63,7 +63,7 @@ function addThief(scene: Phaser.Scene, x: number, y: number, scale = 1, head = '
 type Keys = Record<'left' | 'right' | 'up' | 'down' | 'a' | 'd' | 'w' | 's' | 'space' | 'm' | 'tab', Phaser.Input.Keyboard.Key>
 type Popup = { view: Phaser.GameObjects.Container; start: number; offset: number }
 type Footsteps = { next: number; variant: number }
-const FAKE_COPY = "It's a fake!\nThe real one is somewhere else."
+const fakeCopy = (theme: Theme) => `It's a fake!\nThe real ${lootName(theme)} is somewhere else.`
 const HEART_TARGET = { x: 8, y: 25, width: 30, height: 13 }
 const SETTINGS_TARGET = { x: W - 23, y: 5, width: 18, height: 18 }
 const PRACTICE_THIEF = 'Night Cat (practice)'
@@ -72,8 +72,9 @@ const roomLogBounds = (players: number) => ({
   x: 292, y: SHOP_BOARD.y + players * 14 + 3, width: 180, height: 3 * LOG_LINE_HEIGHT
 })
 const EFFECT_TARGET = { x: 46, y: 25, width: 29, height: 13 }
-const coachCopy = {
-  mpRace: 'Race the other thieves.\nFirst to bring the real painting to YOUR exit wins.',
+const coachCopy = (theme: Theme) => ({
+  egypt: 'Egyptian Wing.\nFind the real Golden Mask.',
+  mpRace: `Race the other thieves.\nFirst to bring the real ${lootName(theme)} to YOUR exit wins.`,
   mpCoins: 'The board lists every thief and their coins.\nSpend your coins on distractions.',
   mpShop: 'Press Q or click the board to open the shop.\nPick a distraction you can afford.',
   mpLeader: 'The leader costs 1 coin less to distract.',
@@ -95,13 +96,13 @@ const coachCopy = {
   stand: "You're in position.\nStand still and become art.",
   mummy: 'Mummy: close your eyes at the warning sound.\nOpen them when you hear the low chime.',
   armour: "Armour: blink and make any face you like.\nJust keep your head still.",
-  fake: FAKE_COPY,
+  fake: fakeCopy(theme),
   heart: "Extra heart: if you get caught,\nyou keep going from here.",
   heartsHeld: "This shows the heart you have.\nYou can hold one at a time.",
   speed: "Speed boost: run faster.\nIt lasts 6 seconds.",
   invisibility: "Guards can't see you for 4 seconds.\nRun through the light."
-}
-type CoachId = keyof typeof coachCopy
+})
+type CoachId = keyof ReturnType<typeof coachCopy>
 type CoachMark = { id: CoachId; step?: string; anchor?: CoachAnchor }
 type CoachAnchor =
   | { target: 'controls'; side: 'above' }
@@ -111,6 +112,7 @@ export class Heist extends Phaser.Scene {
   s!: State
   level!: Level
   private mapKey!: MapKey
+  theme!: Theme
   returnToMultiplayer = false
   match?: Match
   get isMpTutorial(): boolean { return this.mapKey === 'tutorialMp' }
@@ -208,7 +210,9 @@ export class Heist extends Phaser.Scene {
     const autoplay = import.meta.env.DEV && location.hash.includes('autoplay')
     const directTutorial = /(?:^|[,&#])tutorial(?:$|[,&])/.test(location.hash)
     this.mapKey = data?.map ?? (directTutorial ? 'tutorial' : autoplay || this.devSpawn || tutorialDone(this) ? 'hall' : 'tutorial')
-    if (import.meta.env.DEV && !this.match && /(?:^|[,&#])map=egypt(?=$|[,&])/.test(location.hash)) this.mapKey = 'egypt'
+    if (import.meta.env.DEV && !data?.map && !directTutorial && /(?:^|[,&#])map=egypt(?=$|[,&])/.test(location.hash)) this.mapKey = 'egypt'
+    const plan = maps[this.mapKey]
+    this.theme = resolveTheme('properties' in plan ? plan : {})
     const fixed = (this.mapKey === 'egypt' ? /(?:^|[,&#])seed=(\d{1,5})(?=$|[,&])/ : /(?:^|[,&#])seed=(\d{4,5})(?=$|[,&])/).exec(location.hash)
     let seed: number | undefined
     if (this.mapKey === 'hall' || this.mapKey === 'egypt') {
@@ -325,7 +329,7 @@ export class Heist extends Phaser.Scene {
     }
     this.drawProps()
     updateFace(this.game, 'skin', this.time.now)
-    this.thief = addThief(this, 0, 0, 1, this.headTexture())
+    this.thief = addThief(this, 0, 0, 1, this.headTexture(), this.theme)
     this.nameTag = this.add.text(0, 0, this.registry.get('thief') ?? 'The Shadow', smallText)
       .setOrigin(0.5, 1).setDepth(12)
     this.hallHintBacking = this.add.rectangle(0, 0, 28, 14, C.night0).setStrokeStyle(1, C.gold1)
@@ -341,11 +345,18 @@ export class Heist extends Phaser.Scene {
       this.hallHintIcons = GUARD_CHECKS.map(() => this.add.image(0, 0, artKey('icon', 'eye')).setVisible(false))
       this.hint.add(this.hallHintIcons)
     }
-    if (this.mapKey === 'hall' && (this.match || !this.registry.get('entrance-tip'))) {
-      const intro = this.add.text(level.exit.x + 80, level.exit.y - 76,
-        'Find the real painting.\nBring it back here.', {
+    if (this.mapKey === 'egypt' && !this.match) this.offerCoach('egypt')
+    if (this.match || (this.mapKey === 'hall' && !this.registry.get('entrance-tip'))) {
+      // Aim inward and keep multiplayer tips below the scoreboard.
+      const offsetX = level.exit.x > map.widthInPixels / 2 ? -80 : 80
+      const intro = this.add.text(level.exit.x + offsetX, level.exit.y - (this.match ? 48 : 76),
+        `Find the real ${lootName(this.theme)}.\nBring it back here.`, {
           ...textStyle(2), align: 'center', backgroundColor: '#0e0b1a'
         }).setOrigin(0.5).setPadding(5, 3).setDepth(12)
+      intro.setPosition(
+        Phaser.Math.Clamp(intro.x, intro.width / 2, map.widthInPixels - intro.width / 2),
+        Phaser.Math.Clamp(intro.y, intro.height / 2, map.heightInPixels - intro.height / 2)
+      )
       if (!this.match) this.registry.set('entrance-tip', true)
       this.tweens.add({ targets: intro, alpha: 0, delay: 4600, duration: 500, onComplete: () => intro.destroy() })
     }
@@ -390,7 +401,7 @@ export class Heist extends Phaser.Scene {
     this.offerCoach('suspicion', { target: { x: W - 119, y: 8, width: 90, height: 12 }, side: 'below' }, '3/3')
     this.offerCoach('settings', { target: SETTINGS_TARGET, side: 'below' })
     this.offerCoach('away')
-    if (!this.match && import.meta.env.DEV && location.hash.includes('autoplay')) import('./dev/autoplay').then((m) => { this.bot = new m.Bot(level, this.isTutorial) })
+    if (!this.match && import.meta.env.DEV && location.hash.includes('autoplay')) import('./dev/autoplay').then((m) => { this.bot = new m.Bot(level, this.isTutorial, this.mapKey === 'egypt') })
   }
 
   update(now: number, deltaMs: number): void {
@@ -549,7 +560,7 @@ export class Heist extends Phaser.Scene {
       if (event === 'fake') {
         const fake = [...this.s.openedFakes].at(-1)!
         sounds.set('ui', 0.35)
-        if (match || this.registry.get('coach-seen-fake')) this.showNotice(FAKE_COPY)
+        if (match || this.registry.get('coach-seen-fake')) this.showNotice(fakeCopy(this.theme))
         this.offerCoach('fake', { world: true, side: 'above', target: {
           x: fake.x - GOLDEN_PAINTING.size.w / 2, y: fake.y - GOLDEN_PAINTING.size.h,
           width: GOLDEN_PAINTING.size.w, height: GOLDEN_PAINTING.size.h
@@ -623,7 +634,7 @@ export class Heist extends Phaser.Scene {
           this.time.delayedCall(300, () => {
             this.scene.stop('Settings')
             this.scene.stop('Hud')
-            this.scene.start('Result', { ...this.s })
+            this.scene.start('Result', { ...this.s, map: this.mapKey })
           })
         }
       } else {
@@ -881,7 +892,7 @@ export class Heist extends Phaser.Scene {
       const state = match.thieves.get(id)
       if (!state) continue
       if (!peer) {
-        const thief = addThief(this, state.x, state.y, 1, artKey('stoneHead'))
+        const thief = addThief(this, state.x, state.y, 1, artKey('stoneHead'), this.theme)
         thief.container.setDepth(10)
         const tag = this.add.text(0, 0, name, smallText).setOrigin(0.5, 1).setDepth(12)
         peer = { thief, tag, caught: state.caught }
@@ -918,7 +929,7 @@ export class Heist extends Phaser.Scene {
       const set = stand ? PLINTH : PORTRAIT_FRAME
       const x = exhibit.x - set.size.w / 2
       const y = exhibit.y - (stand ? set.size.h : portraitHeight)
-      this.add.image(x, y, artKey(stand ? 'plinth' : 'tallPortrait')).setOrigin(0)
+      this.add.image(x, y, themeArt(this.theme, stand ? 'plinth' : 'tallPortrait')).setOrigin(0)
       const special = exhibit.kind === 'mummy' || exhibit.kind === 'armour' ? exhibit.kind : undefined
       if (special) this.add.image(exhibit.x, y, artKey(special)).setOrigin(0.5, 1)
       const checksFace = !!exhibit.face && level.guards.some((guard) =>
@@ -946,9 +957,9 @@ export class Heist extends Phaser.Scene {
       this.add.image(left, exhibit.y - 12, artKey('ropeSegment')).setOrigin(0)
       for (const post of [left, left + 15]) this.add.image(post, exhibit.y, artKey('ropePost')).setOrigin(0.5, 1)
     }
-    this.painting = level.painting && this.add.image(level.painting.x, level.painting.y, artKey('goldenPainting')).setOrigin(0.5, 1)
+    this.painting = level.painting && this.add.image(level.painting.x, level.painting.y, themeArt(this.theme, 'loot')).setOrigin(0.5, 1)
     this.fakeFrames = (level.fakes ?? []).map(({ x, y }) =>
-      this.add.image(x, y, artKey('goldenPainting')).setOrigin(0.5, 1))
+      this.add.image(x, y, themeArt(this.theme, 'loot')).setOrigin(0.5, 1))
     this.pickupIcons = (level.pickups ?? []).map(({ x, y, kind }) => {
       const icon = this.add.sprite(x, y - 11, kind === 'coin' ? artKey('coin', 'face') : artKey('icon', kind)).setDepth(10)
       if (kind === 'coin') icon.play(animKey('coin', 'spin'))
@@ -992,7 +1003,7 @@ export class Heist extends Phaser.Scene {
     })
     this.painting?.setVisible(!s.loot)
     this.fakeFrames.forEach((frame, i) => {
-      if (s.openedFakes.has(level.fakes![i])) frame.setTexture(artKey('emptyPainting'))
+      if (s.openedFakes.has(level.fakes![i])) frame.setTexture(themeArt(this.theme, 'emptyLoot'))
     })
     this.pickupIcons.forEach((icon, i) => {
       const pickup = level.pickups![i]
@@ -1208,7 +1219,7 @@ export class Hud extends Phaser.Scene {
       const star = this.add.text(x + 69, y, LEADER_STAR, { ...smallText, ...LEADER_STYLE })
         .setOrigin(0.5).setDepth(15).setVisible(false)
       const flash = this.add.text(x + 76, y, '', smallText).setOrigin(0, 0.5).setDepth(15)
-      const paint = this.add.image(x + 109, y, artKey('carriedPainting')).setDisplaySize(9, 10).setDepth(15).setVisible(false)
+      const paint = this.add.image(x + 109, y, themeArt(heist.theme, 'carriedLoot')).setDisplaySize(9, 10).setDepth(15).setVisible(false)
       this.add.image(x + 122, y, artKey('coinHud')).setDepth(15)
       const coins = this.add.text(x + 138, y, '0', smallText).setOrigin(1, 0.5).setDepth(15)
       return { id, name: label, flash, paint, coins, star }
@@ -1233,7 +1244,7 @@ export class Hud extends Phaser.Scene {
       if (mark !== current) {
         overlay?.destroy()
         mark = current
-        overlay = mark && coach(this, { width: W, height: H }, coachCopy[mark.id], smallText, mark.step)
+        overlay = mark && coach(this, { width: W, height: H }, coachCopy(heist.theme)[mark.id], smallText, mark.step)
       }
     }
     const project = ({ x, y }: Pt): Pt => {
@@ -1409,7 +1420,7 @@ export class Result extends Phaser.Scene {
   private ranking?: Phaser.GameObjects.Text
   constructor() { super('Result') }
 
-  create(s: State | { match: Match }): void {
+  create(s: (State & { map: MatchMap }) | { match: Match }): void {
     this.cameras.main.setOrigin(0).setZoom(SCALE)
     playSound(this, 'escape', 0.33)
     this.match = 'match' in s ? s.match : undefined
@@ -1423,7 +1434,8 @@ export class Result extends Phaser.Scene {
     void stopSignals().catch((error: unknown) => console.warn('[sdk] stop failed:', error))
     drawMuseumPanel(this.add.graphics(), W, H, 38, 13, 404, 244)
     this.add.text(W / 2, 32, 'ESCAPED', { ...textStyle(6), color: '#e8b84a' }).setOrigin(0.5)
-    this.add.image(131, 77, artKey('goldenPainting')).setScale(1.25)
+    if (s.map === 'hall') this.registry.set('egypt-unlocked', true)
+    this.add.image(131, 77, themeArt(s.map, 'loot')).setScale(1.25)
     addThief(this, 90, 104, 1.5, head)
     const mins = Math.floor(s.time / 60), secs = Math.floor(s.time % 60).toString().padStart(2, '0')
     this.add.text(162, 54, [
@@ -1439,18 +1451,24 @@ export class Result extends Phaser.Scene {
       this.add.text(370, 97, `Seed ${s.seed}`, { ...smallText, color: '#9ec0e8' }).setOrigin(0.5)
     }
     this.drawWall(this.registry.get(wallKey) ?? [])
-    const playAgain = () => {
+    const play = (map: MatchMap) => {
       startSignals()
-      this.scene.start('Heist', { map: 'hall' })
+      this.scene.start('Heist', { map })
     }
     const title = () => this.scene.start('Title')
-    this.add.text(192, 241, 'SPACE  Play again', { ...smallText, color: '#9ec0e8' }).setOrigin(0.5)
-      .setInteractive({ useHandCursor: true }).on('pointerdown', playAgain)
-    this.add.text(296, 241, 'ESC  Title', { ...smallText, color: '#9ec0e8' }).setOrigin(0.5)
-      .setInteractive({ useHandCursor: true }).on('pointerdown', title)
+    const replay = { label: 'Play again', action: () => play(s.map) }
+    const [first, second] = s.map === 'hall'
+      ? [{ label: 'Next: Egyptian Wing', action: () => play('egypt') }, replay]
+      : [replay, { label: 'Back to the Grand Hall', action: () => play('hall') }]
+    const menu = menuRows(this, 110, 207, 260, 17, [
+      { ...first, tag: 'SPACE' }, second, { label: 'Title', tag: 'Esc', action: title }
+    ], textStyle(3))
     onMenuKey(this, (key) => {
       if (key === 'm') toggleMute(this)
-      if (key === ' ' || key === 'enter') playAgain()
+      if (key === 'arrowup' || key === 'w') menu.move(-1)
+      if (key === 'arrowdown' || key === 's') menu.move(1)
+      if (key === ' ') first.action()
+      if (key === 'enter') menu.activate()
       if (key === 'escape') title()
     })
     this.events.once('shutdown', () => {
@@ -1462,7 +1480,7 @@ export class Result extends Phaser.Scene {
   private createMatchResult(match: Match): void {
     endFaceSession(this.game)
     drawMuseumPanel(this.add.graphics(), W, H, 55, 13, 370, 244)
-    this.add.image(W / 2, 39, artKey('goldenPainting'))
+    this.add.image(W / 2, 39, themeArt(match.start.map ?? 'hall', 'loot'))
     this.winner = this.add.text(W / 2, 73, '', { ...textStyle(6), color: '#e8b84a' }).setOrigin(0.5)
     this.ranking = this.add.text(116, 103, '', { ...textStyle(3), lineSpacing: 5 })
     const leave = () => {
@@ -1489,24 +1507,24 @@ export class Result extends Phaser.Scene {
 
   private drawWall(faces: CaughtFace[]): void {
     const g = this.add.graphics()
-    g.fillStyle(C.night0).fillRect(51, 111, 378, 117)
-    g.lineStyle(1, C.night4).strokeRect(51.5, 111.5, 377, 116)
-    this.add.text(W / 2, 122, 'WALL OF SHAME', { ...textStyle(3), color: '#e8b84a' }).setOrigin(0.5)
+    g.fillStyle(C.night0).fillRect(51, 109, 378, 86)
+    g.lineStyle(1, C.night4).strokeRect(51.5, 109.5, 377, 85)
+    this.add.text(W / 2, 119, 'WALL OF SHAME', { ...textStyle(3), color: '#e8b84a' }).setOrigin(0.5)
     if (faces.length === 0) {
-      this.add.text(W / 2, 171, 'Clean run! No shame.', { ...textStyle(4), color: '#fff0a0' }).setOrigin(0.5)
+      this.add.text(W / 2, 158, 'Clean run! No shame.', { ...textStyle(4), color: '#fff0a0' }).setOrigin(0.5)
       return
     }
     faces.forEach(({ canvas, caption }, i) => {
       const count = Math.min(6, faces.length - (i >= 6 ? 6 : 0))
       const x = W / 2 + (i % 6 - (count - 1) / 2) * 61
-      const y = faces.length <= 6 ? 166 : 149 + Math.floor(i / 6) * 46
-      g.fillStyle(C.gold0).fillRect(x - 14, y - 13, 28, 32)
-      g.fillStyle(C.gold2).fillRect(x - 13, y - 12, 26, 1).fillRect(x - 13, y - 11, 1, 27)
-      g.fillStyle(C.gold1).fillRect(x - 13, y + 16, 26, 2).fillRect(x + 12, y - 11, 1, 27)
+      const y = faces.length <= 6 ? 154 : 136 + Math.floor(i / 6) * 32
+      g.fillStyle(C.gold0).fillRect(x - 10, y - 9, 20, 21)
+      g.fillStyle(C.gold2).fillRect(x - 9, y - 8, 18, 1).fillRect(x - 9, y - 7, 1, 18)
+      g.fillStyle(C.gold1).fillRect(x - 9, y + 10, 18, 1).fillRect(x + 8, y - 7, 1, 18)
       const key = wallTexture(i)
       this.textures.addCanvas(key, canvas)
-      this.add.image(x, y + 3, key).setDisplaySize(20, 25)
-      const label = this.add.text(x, y + 19, caption, smallText).setOrigin(0.5, 0)
+      this.add.image(x, y + 1, key).setDisplaySize(15, 18)
+      const label = this.add.text(x, y + 12, caption, smallText).setOrigin(0.5, 0)
       if (label.width > 58) label.setScale(58 / label.width)
     })
   }
@@ -1521,7 +1539,7 @@ export class Result extends Phaser.Scene {
     const name = (id: string) => match.room.players.find((player) => player.id === id)!.name
     if (match.canReturnToLobby) this.enableLobbyReturn?.()
     const winner = match.standings.find(({ escapedAt }) => escapedAt !== undefined)
-    this.winner!.setText(winner ? `${name(winner.id)} wins!` : 'Escaped!')
+    this.winner!.setText(winner ? `${name(winner.id)} wins with the real ${lootName(match.start.map)}!` : 'Escaped!')
     this.winner!.setScale(Math.min(1, 330 / this.winner!.width))
     const places = ['1st', '2nd', '3rd', '4th']
     this.ranking!.setText(match.standings.map(({ id, escapedAt, left }, index) =>
