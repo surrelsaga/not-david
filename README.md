@@ -73,7 +73,25 @@ flowchart LR
 - **Vitest**: tests
 - **electron-builder**: makes the .dmg and .exe files
 
-## Run it yourself
+## Get Not David
+
+### Recommended: download the game
+
+The downloaded game has everything set up, no keys needed.
+Go to [Releases](https://github.com/surrelsaga/not-david/releases/latest):
+
+- **Mac (Apple Silicon):** `Not.David-0.1.0-arm64.dmg`. Open it and drag Not David to Applications.
+  The app isn't signed by Apple, so macOS may say it "can't be opened". Fix it once by running
+  this in Terminal, then open the game as usual:
+
+  ```sh
+  xattr -cr "/Applications/Not David.app"
+  ```
+- **Windows:** `Not.David-0.1.0-x64.exe`. If Windows warns you, click More info, then Run anyway.
+
+You need a camera.
+
+### Or run it yourself
 
 You need:
 
@@ -84,8 +102,8 @@ You need:
 1. Get the code:
 
    ```sh
-   git clone https://github.com/surrelsaga/statue-heist.git
-   cd statue-heist
+   git clone https://github.com/surrelsaga/not-david.git
+   cd not-david
    npm install
    ```
 
