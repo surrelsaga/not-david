@@ -73,7 +73,7 @@ test('all 99,000 displayed Grand Hall seeds produce valid solo and multiplayer l
     check('four fair match entrances', entries.length === 4 && match.spawn === entries[seed % 4]
       && match.exit === match.spawn && Math.max(...entries.map((entry) => entry.x)) - Math.min(...entries.map((entry) => entry.x))
         <= 0.05 * Math.min(...entries.map((entry) => end - entry.x)))
-    check('route coin minimum', match.pickups!.filter((pickup) => pickup.kind === 'coin' && outbound(pickup)).length >= 10)
+    check('route coin minimum', match.pickups!.filter((pickup) => pickup.kind === 'coin' && outbound(pickup)).length >= 14)
     check('same shown seed and layout in both modes', solo.seed === seed && match.seed === seed
       && real.x === match.painting!.x && real.y === match.painting!.y
       && solo.exhibits.every((exhibit, i) => Object.keys(exhibit).every((key) =>

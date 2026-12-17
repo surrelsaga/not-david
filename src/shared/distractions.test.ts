@@ -3,7 +3,7 @@ import { canAfford, DISTRACTION_PRICES, activeDistraction, priceFor } from './di
 
 describe('distraction shop', () => {
   it('uses the same price at the exact balance and below it', () => {
-    expect(DISTRACTION_PRICES).toMatchObject({ pigeon: 3, spider: 5, fly: 8 })
+    expect(DISTRACTION_PRICES).toMatchObject({ pigeon: 2, spider: 3, fly: 4, slime: 3 })
     for (const kind of ['pigeon', 'spider', 'fly', 'slime'] as const) {
       expect(canAfford(DISTRACTION_PRICES[kind] - 1, kind)).toBe(false)
       expect(canAfford(DISTRACTION_PRICES[kind], kind)).toBe(true)

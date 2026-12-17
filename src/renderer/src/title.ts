@@ -70,10 +70,10 @@ export class Title extends Phaser.Scene {
     const notice = this.add.graphics()
     const arrow = this.add.triangle(41, 191, 0, 0, 0, 8, 5, 4, PAL.gold3).setOrigin(0.5)
     const header = this.add.text(50, 191, 'Privacy & consent  (P)', uiText(3, PAL.gold3)).setOrigin(0, 0.5)
-    const column = (x: number, title: string, lines: string[]) => [
+    const column = (x: number, title: string, lines: string[], spacing = 12) => [
       this.add.text(x, 203, title, uiText(2, PAL.gold3)),
       // one text per line on whole pixels: multi-line text at a fractional line height spaced the rows unevenly
-      ...lines.map((line, i) => this.add.text(x, 213 + i * 12, `- ${line}`, uiText(2, PAL.marble3)))
+      ...lines.map((line, i) => this.add.text(x, 213 + i * spacing, `- ${line}`, uiText(2, PAL.marble3)))
     ]
     const box = this.add.graphics()
     const agreeText = this.add.text(52, 254, "I've read this and agree  (C)", uiText(2)).setOrigin(0, 0.5)
@@ -84,11 +84,12 @@ export class Title extends Phaser.Scene {
         'Multiplayer shares your thief name'
       ]),
       ...column(250, 'Credits', [
-        'Presage SmartSpectra / m5x7 by Daniel Linssen',
+        'Face tracking: Presage SmartSpectra',
+        'Font: m5x7 by Daniel Linssen',
         'Art: ansimuz, rubberduck, gtkampos, surt',
         'Art: Natural_Privateer, imacubsfan23',
         'Sound: Kenney, Fantozzi, SubspaceAudio'
-      ]),
+      ], 10),
       box, agreeText
     ]
     const drawBox = (flash = false) => {

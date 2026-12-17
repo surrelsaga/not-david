@@ -1,4 +1,4 @@
-export const DISTRACTION_PRICES = { pigeon: 3, spider: 5, fly: 8, slime: 5 } as const
+export const DISTRACTION_PRICES = { pigeon: 2, spider: 3, fly: 4, slime: 3 } as const
 export type Distraction = keyof typeof DISTRACTION_PRICES
 export const DISTRACTIONS = Object.keys(DISTRACTION_PRICES) as Distraction[]
 

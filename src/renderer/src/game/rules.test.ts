@@ -164,7 +164,7 @@ test('four thieves have distinct exits, shared layouts and personal pickups', ()
     expect(exhibitAt(level, level.spawn)).toBeUndefined()
     expect(level.painting).toEqual(levels[0].painting)
     expect(level.pickups).toEqual(levels[0].pickups)
-    expect(level.pickups!.filter(({ kind }) => kind === 'coin')).toHaveLength(15)
+    expect(level.pickups!.filter(({ kind }) => kind === 'coin')).toHaveLength(19)
     expect(level.pickups!.filter(({ kind }) => kind !== 'coin').map(({ kind }) => kind)).toEqual(['heart'])
   }
   const [aLevel, bLevel] = levels, a = newState(aLevel), b = newState(bLevel)

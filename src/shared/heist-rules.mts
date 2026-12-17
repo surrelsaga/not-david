@@ -359,7 +359,7 @@ const layouts = {
   'grand-hall': {
     routes: [hallWalks], real: 2, fakes: [2, 1], statueFloors: [0, 1, 2],
     minMummies: 1, minArmour: 1, forbidArmour: false,
-    floors: { heart: 1, speed: 0, invisibility: 2 }, minCoins: 10
+    floors: { heart: 1, speed: 0, invisibility: 2 }, minCoins: 14
   },
   'egyptian-wing': {
     routes: [
@@ -368,7 +368,7 @@ const layouts = {
     ],
     real: 0, fakes: [2, 1], statueFloors: [0, 1, 2],
     minMummies: 3, minArmour: 0, forbidArmour: true,
-    floors: { heart: 1, speed: 2, invisibility: 0 }, minCoins: 10
+    floors: { heart: 1, speed: 2, invisibility: 0 }, minCoins: 14
   }
 }
 

@@ -35,7 +35,7 @@ test('all 99,000 displayed Wing seeds work on both approaches in solo and matche
       const outbound = coins.filter((p) => floor(p) === 0 ? column(p) >= 5 && column(p) < end
         : floor(p) === 2 ? top && column(p) < 26 : column(p) >= 5 && (!top || column(p) <= 26))
       fewestCoins = Math.min(fewestCoins, outbound.length)
-      check('coins before loot', outbound.length >= 10)
+      check('coins before loot', outbound.length >= 14)
     }
     const doors = [...entries, solo.spawn, solo.exit]
     const stands = solo.exhibits.filter((p) => p.kind !== 'portrait')

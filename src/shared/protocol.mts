@@ -5,6 +5,7 @@ export const ROOM_LETTERS = 'ABCDEFGHJKLMNPQRSTUVWXYZ'
 export const MAX_NAME_LENGTH = 16
 export const MAX_MESSAGE_BYTES = 2048
 export const MAX_PLAYERS = 4
+const MAX_COINS = 19 // Largest match map slot count, checked against both maps in protocol.test.ts
 export const MIN_MATCH_SECONDS = 20
 export const THIEF_ANIMS = ['idle', 'walk', 'jump', 'climb'] as const
 export type ThiefState = {
@@ -137,5 +138,5 @@ function isThiefState(value: unknown): value is ThiefState {
   return inRange(s.x, 1024) && inRange(s.y, 640) && (s.facing === -1 || s.facing === 1) &&
     THIEF_ANIMS.some((anim) => anim === s.anim) && inRange(s.suspicion, 100) &&
     typeof s.frozen === 'boolean' && typeof s.loot === 'boolean' && typeof s.caught === 'boolean' &&
-    inRange(s.coins, 15) && Number.isInteger(s.coins)
+    inRange(s.coins, MAX_COINS) && Number.isInteger(s.coins)
 }

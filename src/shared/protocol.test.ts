@@ -1,8 +1,13 @@
 import { describe, expect, it } from 'vitest'
 import { hasValidMap, isLeader, isRoomLog, isThiefName, parseClientMessage } from './protocol.mjs'
 import { FACE_TILE_BYTES, FACE_W, FACE_H, drawFaceTile, encodeFaceTile, readFaceTile } from './face-tile.mts'
+import hall from '../renderer/src/maps/grand-hall.json'
+import wing from '../renderer/src/maps/egyptian-wing.json'
+import { levelFromTiled } from './heist-rules.mts'
 
-const state = { x: 455.25, y: 608, facing: -1, anim: 'climb', frozen: false, suspicion: 99, loot: true, caught: false, coins: 15 }
+const maxCoins = Math.max(...[hall, wing].map((map) =>
+  levelFromTiled(map, 1234, 0).pickups!.filter(({ kind }) => kind === 'coin').length))
+const state = { x: 455.25, y: 608, facing: -1, anim: 'climb', frozen: false, suspicion: 99, loot: true, caught: false, coins: maxCoins }
 
 describe('client messages', () => {
   it('accepts only playable map selections and discards any map on start', () => {
@@ -84,7 +89,7 @@ describe('client messages', () => {
   it.each([
     { x: -1 }, { x: 1025 }, { y: 641 }, { y: null }, { facing: 0 }, { anim: 'fly' },
     { suspicion: 101 }, { suspicion: '99' }, { frozen: 1 }, { loot: 'true' }, { caught: null },
-    { coins: 16 }, { coins: 0.5 }, { coins: undefined }, { playerId: 'fake' }
+    { coins: maxCoins + 1 }, { coins: 0.5 }, { coins: undefined }, { playerId: 'fake' }
   ])('rejects invalid state fields %o', (fields) => {
     expect(parseClientMessage(JSON.stringify({ type: 'state', state: { ...state, ...fields } }))).toBeUndefined()
   })

@@ -213,7 +213,7 @@ describe('room server', () => {
     expect(await host.next()).toMatchObject({ type: 'distraction-rejected', message: 'Not enough coins.' })
 
     const coins = level.pickups.filter(({ kind }) => kind === 'coin')
-    for (const [i, coin] of coins.slice(0, 6).entries()) {
+    for (const [i, coin] of coins.slice(0, 4).entries()) {
       report(host, coin)
       expect(await host.next()).toEqual({ type: 'coins', coins: i + 1 })
       expect((await guest.next()).state.coins).toBe(i + 1)
@@ -224,8 +224,8 @@ describe('room server', () => {
     host.send({ type: 'ping' })
     const before = await host.next()
     sendPigeon()
-    expect(await host.next()).toMatchObject({ type: 'distraction-sent', coins: 3 })
-    expect((await guest.next()).state.coins).toBe(3)
+    expect(await host.next()).toMatchObject({ type: 'distraction-sent', coins: 2 })
+    expect((await guest.next()).state.coins).toBe(2)
     const incoming = await guest.next()
     expect(incoming).toMatchObject({ type: 'distraction', from: 'Fox', targetId: guestId, kind: 'pigeon' })
     expect(await host.next()).toEqual(incoming)
@@ -264,11 +264,11 @@ describe('room server', () => {
       await sync(other)
     }
     expect(host.updates).toEqual([])
-    for (const coin of coins.slice(0, 4)) await pickCoin(host, guest, coin)
+    for (const coin of coins.slice(0, 2)) await pickCoin(host, guest, coin)
     expect(latestLeader(guest)).toBe(hostId)
-    for (const coin of coins.slice(0, 4)) await pickCoin(guest, host, coin)
+    for (const coin of coins.slice(0, 2)) await pickCoin(guest, host, coin)
     expect(latestLeader(host)).toBeNull()
-    await pickCoin(guest, host, coins[4])
+    await pickCoin(guest, host, coins[2])
     expect(latestLeader(host)).toBe(guestId)
     await move(host, guest, level.painting)
     expect(latestLeader(guest)).toBe(hostId)
