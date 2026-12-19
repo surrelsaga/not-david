@@ -2,11 +2,12 @@ appId: com.notdavid.app
 productName: Not David
 artifactName: "${productName}-${version}-${arch}.${ext}"
 npmRebuild: false
+# Only the built app ships. A platform `files` list with just exclusions makes electron-builder add "**/*",
+# which packed the whole repo (src, .env, dev screenshots), so each platform repeats the full list.
 files:
-  - out/**
+  - out/main/**
+  - out/renderer/**
   - package.json
-  - "!out/shots/**"
-  - "!out/icon-drafts/**"
   - "!out/**/*.map"
   - "!out/**/*.txt"
   # The renderer already bundles Phaser and its dependencies.
@@ -23,6 +24,13 @@ mac:
       arch: [arm64]
   category: public.app-category.games
   files:
+    - out/main/**
+    - out/renderer/**
+    - package.json
+    - "!out/**/*.map"
+    - "!out/**/*.txt"
+    - "!node_modules/{phaser,eventemitter3}/**"
+    - "!node_modules/@smartspectra/node-sdk-linux-*/**"
     - "!node_modules/@smartspectra/node-sdk-win32-*/**"
   icon: build/icon.icns
   identity: null
@@ -35,6 +43,13 @@ win:
       arch: [x64]
   icon: build/icon.ico
   files:
+    - out/main/**
+    - out/renderer/**
+    - package.json
+    - "!out/**/*.map"
+    - "!out/**/*.txt"
+    - "!node_modules/{phaser,eventemitter3}/**"
+    - "!node_modules/@smartspectra/node-sdk-linux-*/**"
     - "!node_modules/@smartspectra/node-sdk-darwin-*/**"
 nsis:
   oneClick: false
