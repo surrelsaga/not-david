@@ -23,6 +23,12 @@ export class Settings extends Phaser.Scene {
 
     let replay = false
     const close = () => {
+      if (replay) {
+        setTutorialDone(this, false)
+        for (const key of Object.keys(this.registry.getAll())) {
+          if (key.startsWith('coach-seen-')) this.registry.remove(key)
+        }
+      }
       if (inMatch || (heist?.away && !replay)) {
         heist!.input.keyboard!.resetKeys()
         this.scene.stop()
@@ -62,13 +68,9 @@ export class Settings extends Phaser.Scene {
         } },
         { label: 'Leave room', action: () => heist!.exitMatch(true) }
       ] : [
-        { label: 'Replay tutorial', action: () => {
-          setTutorialDone(this, false)
-          for (const key of Object.keys(this.registry.getAll())) {
-            if (key.startsWith('coach-seen-')) this.registry.remove(key)
-          }
-          replay = true
-          menu.setLabel(2, 'Replay tutorial  On')
+        { label: 'Replay tutorial  Off', action: () => {
+          replay = !replay
+          menu.setLabel(2, replay ? 'Replay tutorial  On' : 'Replay tutorial  Off')
         } },
         ...(from === 'Heist' ? [{ label: 'Quit to title', action: quitToTitle }] : [])
       ]),
