@@ -10,6 +10,10 @@ When the guard's light hits you, hold still and pretend to be a statue.
 Blink, talk or move your head, and you're caught.
 </p>
 
+<p align="center">
+<a href="https://dev.to/daniel_ng/red-light-green-light-but-its-a-statue-heist--31e8">Read the write-up on DEV</a> · <a href="https://youtu.be/zm_e2-i3ZP8">Watch the demo</a> · <a href="https://github.com/surrelsaga/not-david/releases/latest">Download</a>
+</p>
+
 ![The Egyptian Wing](docs/egyptian-wing.png)
 
 ## How to play
